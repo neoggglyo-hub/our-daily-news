@@ -1,3 +1,61 @@
+name: Daily News to Notion
+
+on:
+  schedule:
+    # 매일 한국 시간 오전 4시 17분 (UTC 전날 19:17)
+    - cron: '17 19 * * *'
+  workflow_dispatch:
+
+# 이전 수집이 실행 중이라면 같은 워크플로가 동시에 쓰지 않게 합니다.
+concurrency:
+  group: daily-newsroom-pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 뉴스 수집 및 사이트 준비
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - name: 저장소 코드 불러오기
+        uses: actions/checkout@v4
+
+      - name: GitHub Pages 설정 확인
+        uses: actions/configure-pages@v5
+
+      - name: 파이썬 설치하기
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 필요한 패키지 설치
+        run: |
+          pip install requests feedparser pytz trafilatura googlenewsdecoder==0.2.2
+
+      - name: AI 뉴스봇 실행
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python -u main.py
+
+      - name: 공개 사이트용 파일만 별도 준비
+        run: |
+          python - <<'PY'
+          import json
+          import shutil
+          from pathlib import Path
+
+          source = Path("newsroom_data.json")
+          data = json.loads(source.read_text(encoding="utf-8"))
+          if not isinstance(data.get("articles"), list):
+              raise ValueError("뉴스 데이터 형식 오류")
 
           # 허용된 항목만 공개 사이트에 전달합니다.
           # Notion 인증 정보, 원문 본문, 개인 메모 및 스크랩은 제외합니다.
@@ -45,3 +103,4 @@
       - name: 사이트 배포
         id: deployment
         uses: actions/deploy-pages@v4
+
