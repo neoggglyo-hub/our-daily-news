@@ -1,5 +1,5 @@
-"""OUR DAILY NEWS / AI Newsroom 3.1
-기존 schedule.yml과 GitHub Secrets를 그대로 사용하는 뉴스봇.
+"""OUR DAILY NEWS / AI Newsroom 4.2
+기존 뉴스 수집 및 공개 사이트, 선택적 개인 Notion 브리핑 연동.
 자동 삭제는 테스트 모드가 기본이며, 공개용 JSON은 로컬에만 생성됩니다.
 """
 import os
@@ -26,6 +26,8 @@ from googlenewsdecoder import gnewsdecoder
 NOTION_TOKEN = os.environ.get("NOTION_TOKEN")
 DATABASE_ID = os.environ.get("NOTION_DATABASE_ID")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+# 기존 Notion 토큰 사용. 별도의 일반 페이지 링크를 Secret에 등록하면 개인 브리핑 활성화.
+BRIEFING_PAGE_LINK = os.environ.get("NOTION_BRIEFING_PAGE_ID", "")
 MODEL = "gemini-3.1-flash-lite"
 KST = pytz.timezone("Asia/Seoul")
 
@@ -117,7 +119,7 @@ def today_kst():
 
 def safe_error(error):
     message = str(error)
-    for secret in (NOTION_TOKEN, GEMINI_API_KEY):
+    for secret in (NOTION_TOKEN, GEMINI_API_KEY, BRIEFING_PAGE_LINK):
         if secret:
             message = message.replace(secret, "[REDACTED]")
     return message[:350]
@@ -455,8 +457,10 @@ KRX 금현물 및 금현물 ETF, 원자재 시장의 변동 요인과 기업 실
 본문의 신뢰도와 구체성을 보수적으로 평가한다.
 summary: 두세 문장 이내로 공개 뉴스 핵심 요약, 회사 내부 정보나 개인정보 제외.
 reason: 개인의 업무/학습에 중요한 이유.
-idea: 실제 업무에 적용할 구체적 제안. 해당 없으면 빈 문자열.
-practice: 가상 데이터로 20~30분 내 할 수 있는 초보 실습 과제. 해당 없으면 빈 문자열.
+idea: 영업기획 담당자가 적용할 구체적 행동, 필요한 입력 자료 및 확인할 지표를 한두 문장으로 제안한다. 해당 없으면 빈 문자열.
+practice: 초보자가 가상 데이터로 20분 안에 할 수 있는 기사 관련 과제 한 가지.
+준비할 가상 자료, 단계별 실행 방법(최대 3단계), 완료 후 확인할 산출물을 간결히 제시한다.
+실제 회사·고객 정보 또는 비밀키를 입력하라고 하지 않는다. 관련성이 없으면 빈 문자열.
 영어 학습 과제는 만들지 않는다. 모든 텍스트는 한국어로, 간결하게 작성한다.
 다음 JSON 객체만 반환한다:
 {{"summary":"핵심 내용","score":75,"reason":"이유","idea":"적용 제안","practice":"실습 과제"}}
@@ -624,7 +628,7 @@ def fetch_news():
             else:
                 del feeds[category]
 
-    print("\n===== AI NEWSROOM 3.1 수집 결과 =====")
+    print("\n===== AI NEWSROOM 4.2 수집 결과 =====")
     for key, label in (
         ("attempted", "후보 처리"), ("analyzed", "AI 분석 성공"),
         ("body_based", "본문 기반 분석"), ("title_based", "제목 기반 분석"),
@@ -724,10 +728,246 @@ def display_category(value):
     return "기타"
 
 
+# 개인 브리핑 페이지 전용. 기사 DB와 공개 JSON에는 개인 항목을 추가하지 않습니다.
+BRIEFING_SECTIONS = (
+    ("🎯 영업기획 인사이트", ("제약·바이오", "영업기획")),
+    ("📈 경제 체크포인트", ("경제·경영",)),
+    ("🤖 오늘 배울 AI 활용법", ("AI 신기술", "AI 실전 활용")),
+)
+BRIEFING_STATUS_LABEL = "☀️ 자동 생성 브리핑"
+PRACTICE_LABEL = "💻 오늘의 20분 실습"
+PRACTICE_CHECK_LABEL = "오늘의 실습 완료"
+
+
+def briefing_parent_id(value):
+    """32자 페이지 ID 또는 Notion에서 복사한 페이지 링크를 허용."""
+    value = (value or "").strip()
+    pattern = r"(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
+    if re.fullmatch(pattern, value):
+        return value.replace("-", "").lower()
+    parsed = urlsplit(value)
+    hostname = parsed.hostname or ""
+    if parsed.scheme == "https" and (
+        hostname in ("notion.so", "notion.com", "notion.site") or
+        hostname.endswith((".notion.so", ".notion.site", ".notion.com"))
+    ):
+        match = re.search(pattern + r"$", parsed.path.rstrip("/"))
+        if match:
+            return match.group(0).replace("-", "").lower()
+    raise ValueError("개인 브리핑은 Notion 페이지 링크 또는 ID가 필요합니다.")
+
+
+def list_notion_blocks(block_id):
+    cursor = None
+    while True:
+        query = {"page_size": 100}
+        if cursor:
+            query["start_cursor"] = cursor
+        result = notion_request(
+            "GET", f"/blocks/{block_id}/children?{urlencode(query)}"
+        )
+        yield from result.get("results", [])
+        if not result.get("has_more"):
+            return
+        cursor = result.get("next_cursor")
+        if not cursor:
+            raise RuntimeError("개인 브리핑 블록 조회 커서 오류")
+
+
+def brief_rich(content, *, bold=False, link=None):
+    # Notion의 rich_text 한 항목 길이 제한을 피하도록 분리.
+    text = str(content)
+    parts = []
+    for i in range(0, len(text), 1800):
+        part = {"type": "text", "text": {"content": text[i:i+1800]}}
+        if bold:
+            part["annotations"] = {"bold": True}
+        if link:
+            part["text"]["link"] = {"url": link}
+        parts.append(part)
+    return parts
+
+
+def brief_block(label, body):
+    return {
+        "object": "block", "type": "paragraph",
+        "paragraph": {"rich_text": brief_rich(label, bold=True) + body}
+    }
+
+
+def block_label(block):
+    kind = block.get("type", "")
+    parts = block.get(kind, {}).get("rich_text", [])
+    if not parts:
+        return ""
+    first = parts[0]
+    # Notion이 인접한 동일 서식 조각을 합치더라도 첫 줄을 안정적으로 인식.
+    return first.get("plain_text", first.get("text", {}).get("content", "")).split("\n", 1)[0]
+
+
+def brief_detail(value):
+    text = str(value or "").strip()
+    if normalize_name(text) in ("", "해당없음", "해당사항없음", "없음", "na", "none"):
+        return ""
+    return text
+
+
+def choose_brief_article(records, categories):
+    allowed = {normalize_name(c) for c in categories}
+    candidates = [
+        a for a in records
+        if normalize_name(a["category"]) in allowed and a["score"] >= MIN_SCORE
+    ]
+    # 오늘 기사 우선, 비어 있으면 가장 최근 수집일의 최고 중요도 기사.
+    return max(candidates, key=lambda a: (
+        a["date"], a["score"], a["analysis_mode"] == "본문 기반"
+    ), default=None)
+
+
+def private_source(article, today):
+    if not article:
+        return brief_rich("\n최근 7일 내 추천할 관련 뉴스가 없습니다.")
+    timing = "오늘 수집" if article["date"] == today else "최근 참고 · " + article["date"] + " 수집"
+    parts = brief_rich("\n" + article["title"], bold=True)
+    parts += brief_rich(
+        f"\n{timing} · {article['score']}점 · {article['analysis_mode']}\n"
+    )
+    parts += brief_rich(article["summary"])
+    if canonical_url(article["url"]) and len(article["url"]) <= 1900:
+        parts += brief_rich("\n원문 보기", link=article["url"])
+    return parts
+
+
+def private_briefing_blocks(records, details, today, partial):
+    now = datetime.now(KST).strftime("%Y-%m-%d %H:%M KST")
+    count = sum(a["date"] == today for a in records)
+    status = (
+        f"\n{today} · 생성/갱신 {now}\n"
+        f"오늘 수집·저장된 기사 {count}건 기준. 오늘 뉴스가 없는 분야는 최근 7일 참고 기사로 표시합니다. "
+        "기사별 기존 AI 분석을 선별했으며 새로운 사실을 생성하지 않습니다."
+    )
+    if partial:
+        status += "\n이번 뉴스 수집은 일부 완료되었습니다."
+    result = [brief_block(BRIEFING_STATUS_LABEL, brief_rich(status))]
+    for label, categories in BRIEFING_SECTIONS:
+        article = choose_brief_article(records, categories)
+        content = private_source(article, today)
+        if article:
+            info = details.get(id(article), {})
+            reason = brief_detail(info.get("reason"))
+            idea = brief_detail(info.get("idea"))
+            if reason:
+                content += brief_rich("\n왜 중요한가: ", bold=True) + brief_rich(reason)
+            # 경제 체크포인트에는 개인 투자 매매 지시를 덧붙이지 않는다.
+            if label != BRIEFING_SECTIONS[1][0] and idea:
+                content += brief_rich("\n적용 아이디어: ", bold=True) + brief_rich(idea)
+        result.append(brief_block(label, content))
+
+    # 기존 실습 과제 중 AI 활용·업무·자기계발 관련성이 높은 과제 하나만.
+    practice_categories = ("AI 실전 활용", "영업기획", "AI 신기술", "자기계발", "제약·바이오")
+    eligible = [
+        a for a in records if brief_detail(details.get(id(a), {}).get("practice"))
+    ]
+    article = choose_brief_article(eligible, practice_categories)
+    if article:
+        timing = "오늘 수집" if article["date"] == today else f"최근 참고 · {article['date']} 수집"
+        task = brief_detail(details[id(article)]["practice"])
+        content = brief_rich(f"\n{timing} · 관련 기사: {article['title']}\n")
+        content += brief_rich(task)
+        if canonical_url(article["url"]) and len(article["url"]) <= 1900:
+            content += brief_rich("\n관련 기사 원문", link=article["url"])
+        content += brief_rich("\n가상 데이터만 사용하세요. 실제 회사·고객 정보는 입력하지 마세요.")
+    else:
+        content = brief_rich(
+            "\n최근 7일 내 저장된 관련 실습 과제가 없습니다. "
+            "새로운 과제를 임의로 만들지 않았습니다."
+        )
+    result.append(brief_block(PRACTICE_LABEL, content))
+    return result
+
+
+def save_private_briefing(records, details, today, partial):
+    if not BRIEFING_PAGE_LINK:
+        print("개인 브리핑: NOTION_BRIEFING_PAGE_ID 미설정, 공개 뉴스는 정상 처리")
+        return
+    try:
+        parent_id = briefing_parent_id(BRIEFING_PAGE_LINK)
+        if parent_id == str(DATABASE_ID or "").replace("-", "").lower():
+            raise ValueError("별도 일반 페이지를 사용해야 합니다.")
+        # 일반 페이지인지 확인하고 해당 페이지에 연결 권한이 있는지 확인.
+        parent = notion_request("GET", f"/pages/{parent_id}")
+        if parent.get("archived") or parent.get("in_trash"):
+            raise ValueError("개인 브리핑 상위 페이지가 휴지통에 있습니다.")
+        title = f"{today} | 오늘의 5분 브리핑"
+        matches = [
+            b for b in list_notion_blocks(parent_id)
+            if b.get("type") == "child_page"
+            and not (b.get("archived") or b.get("in_trash"))
+            and b.get("child_page", {}).get("title") == title
+        ]
+        if len(matches) > 1:
+            raise ValueError("동일 날짜 브리핑 페이지 중복: 직접 확인 필요")
+        generated = private_briefing_blocks(records, details, today, partial)
+        if not matches:
+            notion_request("POST", "/pages", {
+                "parent": {"page_id": parent_id},
+                "properties": {"title": {"type": "title", "title": brief_rich(title)}},
+                "icon": {"type": "emoji", "emoji": "☀️"},
+                "children": [*generated,
+                    {"object": "block", "type": "to_do", "to_do": {
+                        "rich_text": brief_rich(PRACTICE_CHECK_LABEL), "checked": False}},
+                    {"object": "block", "type": "heading_2", "heading_2": {
+                        "rich_text": brief_rich("📝 나의 실습 기록 / 메모")}},
+                ]
+            })
+            print("개인 브리핑: 오늘 페이지 생성 완료")
+            return
+        page_id = matches[0]["id"]
+        existing = list(list_notion_blocks(page_id))
+        # 사용자가 완료 체크한 실습은 재실행으로 변경되지 않도록 보호.
+        practice_completed = any(
+            b.get("type") == "to_do" and block_label(b) == PRACTICE_CHECK_LABEL
+            and b.get("to_do", {}).get("checked") is True
+            for b in existing
+        )
+        matches_by_label = {}
+        for generated_block in generated:
+            label = block_label(generated_block)
+            same = [
+                b for b in existing
+                if b.get("type") == "paragraph" and block_label(b) == label
+            ]
+            if len(same) > 1:
+                raise ValueError("자동 생성 블록 중복: 직접 확인 필요")
+            matches_by_label[label] = same
+        to_append = []
+        for generated_block in generated:
+            label = block_label(generated_block)
+            same = matches_by_label[label]
+            if label == PRACTICE_LABEL and practice_completed:
+                continue
+            if same:
+                notion_request("PATCH", f"/blocks/{same[0]['id']}", {
+                    "paragraph": generated_block["paragraph"]
+                })
+            else:
+                to_append.append(generated_block)
+        if to_append:
+            notion_request("PATCH", f"/blocks/{page_id}/children", {"children": to_append})
+        print("개인 브리핑: 오늘 페이지 갱신 완료 (직접 작성한 메모 유지)")
+    except Exception as error:
+        # 개인 내용, 링크, 토큰을 Actions 로그에 출력하지 않습니다.
+        status = re.search(r"Notion (?:GET|POST|PATCH) 오류 (\d+)", str(error))
+        hint = " (Notion HTTP " + status.group(1) + ")" if status else ""
+        print("::warning::개인 브리핑 저장 실패" + hint +
+              ". NOTION_BRIEFING_PAGE_ID, 페이지 연결 권한, 중복 페이지를 확인하세요. 공개 뉴스는 계속 처리합니다.")
+
+
 def build_briefing(stats, stop_reason):
     today = today_kst()
     start = today - timedelta(days=6)
     records = []
+    private_details = {}  # 공개 레코드에는 포함하지 않고, Notion 저장에만 사용
     keys, titles = set(), set()
     for page in iter_notion({"and": [
         date_filter("on_or_after", start), date_filter("on_or_before", today)
@@ -743,7 +983,7 @@ def build_briefing(stats, stop_reason):
         if page.get("archived") or page.get("in_trash"):
             continue
         collected = (date_value.get("start") or "")[:10]
-        if not collected:
+        if not start.isoformat() <= collected <= today.isoformat():
             continue
         category = (prop(page, "카테고리").get("select") or {}).get("name", "")
         mode = (prop(page, "분석 방식").get("select") or {}).get("name", "")
@@ -753,7 +993,7 @@ def build_briefing(stats, stop_reason):
             mode = "제목 기반"
         else:
             mode = "분석 방식 미확인"
-        records.append({
+        record = {
             "title": title,
             "url": url,
             "category": display_category(category),
@@ -761,7 +1001,14 @@ def build_briefing(stats, stop_reason):
             "score": score,
             "summary": summary,
             "analysis_mode": mode,
-        })
+        }
+        records.append(record)
+        if BRIEFING_PAGE_LINK:
+            private_details[id(record)] = {
+                "reason": text_value(page, "나에게 중요한 이유"),
+                "idea": text_value(page, "업무 적용 아이디어"),
+                "practice": text_value(page, "실습 과제"),
+            }
     # 최신 뉴스 우선으로 동일 링크/제목 제거. 오늘의 TOP 5에는 점수 정렬 적용.
     records.sort(key=lambda a: (a["date"], a["score"], a["analysis_mode"] == "본문 기반"), reverse=True)
     unique_records = []
@@ -791,7 +1038,7 @@ def build_briefing(stats, stop_reason):
     # 공개용 후보 데이터에는 본문 원문, API 키, 개인 업무 메모, 스크랩,
     # Notion 페이지 ID를 포함하지 않는다. 실제 공개/배포는 아직 수행하지 않음.
     data = {
-        "version": "3.1",
+        "version": "4.2",
         "updated_at": datetime.now(KST).isoformat(timespec="seconds"),
         "date": today.isoformat(),
         "overview": overview,
@@ -822,6 +1069,8 @@ def build_briefing(stats, stop_reason):
         print(f"{rank}. {item['title']} ({item['score']}점) [{item['analysis_mode']}]")
     print(f"HTML 연동 데이터 생성: {NEWSROOM_FILE} ({len(unique_records)}건)")
     print(f"브리핑 파일 생성: {BRIEFING_FILE}")
+    # 공개 사이트용 JSON과 요약 파일은 먼저 생성. 개인 저장이 실패해도 배포를 막지 않는다.
+    save_private_briefing(unique_records, private_details, today.isoformat(), data["run"]["partial"])
     # GitHub Actions의 실행 Summary에서도 바로 브리핑을 확인할 수 있다.
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if step_summary:
@@ -847,7 +1096,7 @@ def build_briefing(stats, stop_reason):
 # 9. 메인 실행
 # ====================================================
 def main():
-    print("===== AI NEWSROOM 3.1 시작 =====", flush=True)
+    print("===== AI NEWSROOM 4.2 시작 =====", flush=True)
     print(f"KST: {datetime.now(KST).isoformat(timespec='seconds')}")
     print(f"Gemini: {MODEL} / 요청 상한: {MAX_API_CALLS} / 최소 {MIN_SCORE}점")
     if not all([NOTION_TOKEN, DATABASE_ID, GEMINI_API_KEY]):
@@ -855,7 +1104,7 @@ def main():
     validate_notion_database()
     stats, stopped = fetch_news()
 
-    if stats["rss_failed"] == len(KEYWORDS):
+    if stats["rss_failed"] == len(KEYWORDS) + len(ECONOMY_MARKET_KEYWORDS):
         raise RuntimeError("모든 뉴스 RSS 수집 실패")
     if stats["failed"] and stats["analyzed"] == 0 and not stopped:
         raise RuntimeError("뉴스 분석 전체 실패")
@@ -871,7 +1120,7 @@ def main():
         print("::warning::일부 뉴스 처리 실패. 정상 저장된 뉴스는 유지합니다.")
     if stopped:
         print("::warning::API 요청 제한으로 수집을 중단했습니다.")
-    print("===== AI NEWSROOM 3.1 실행 종료 =====", flush=True)
+    print("===== AI NEWSROOM 4.2 실행 종료 =====", flush=True)
 
 
 if __name__ == "__main__":
