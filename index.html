@@ -70,6 +70,31 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
 .market-links{display:flex;flex-wrap:wrap;gap:4px 13px;padding:4px 12px 7px;color:var(--muted);font-size:11px;border-top:1px solid var(--line)}
 .market-links a{font-weight:650}
 @media(max-width:560px){.market-heading{gap:2px;align-items:flex-start;flex-direction:column}.market-section{margin-bottom:18px}.market-caption{font-size:10px}.market-links{gap:4px 10px}}
+/* 4.2 — 매일 5분, 업무·경제·AI 분야별 대표 기사 */
+.briefing-section{margin:0 0 29px;scroll-margin-top:90px}
+.briefing-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px 18px;flex-wrap:wrap;margin-bottom:12px}
+.briefing-heading h2{font-size:23px;letter-spacing:-.9px;margin:0}
+.briefing-heading p{font-size:12px;color:var(--muted);margin:0}
+.briefing-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}
+.brief-card{display:flex;flex-direction:column;min-width:0;padding:18px;border:1px solid var(--line);border-radius:17px;background:var(--surface);box-shadow:var(--shadow)}
+.brief-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:13px}
+.brief-card-label{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:800;color:var(--green2)}
+.brief-card-icon{width:33px;height:33px;border-radius:11px;display:grid;place-items:center;background:var(--green-soft);font-size:17px;flex:none}
+.brief-card[data-brief="economy"] .brief-card-icon{background:#e6edf7}
+.brief-card[data-brief="ai"] .brief-card-icon{background:#f1eafa}
+:root[data-theme="dark"] .brief-card[data-brief="economy"] .brief-card-icon{background:#263e5e}
+:root[data-theme="dark"] .brief-card[data-brief="ai"] .brief-card-icon{background:#352d4c}
+.brief-card h3{font-size:17px;font-weight:780;letter-spacing:-.5px;line-height:1.5;margin:0 0 9px}
+.brief-summary{font-size:13px;color:var(--muted);line-height:1.7;white-space:pre-wrap;margin:0 0 7px}
+.brief-expand{align-self:flex-start;color:var(--green2);background:none;border:0;padding:3px 0;margin:0 0 9px;font-size:12px;font-weight:700}
+.brief-cardfoot{display:flex;align-items:center;justify-content:space-between;gap:6px 10px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--line);margin-top:auto}
+.brief-date{font-size:11px;color:var(--muted)}
+.brief-date.recent{color:#8c6515;font-weight:700}
+:root[data-theme="dark"] .brief-date.recent{color:#f3d993}
+.brief-missing{color:var(--muted);font-size:13px;line-height:1.65;margin:5px 0 14px}
+@media(max-width:800px){.briefing-grid{grid-template-columns:1fr;gap:10px}.brief-card{padding:16px}.briefing-heading{align-items:flex-start;margin-bottom:9px}.briefing-section{margin-bottom:22px}}
+@media(max-width:560px){.briefing-heading{gap:1px;flex-direction:column}.briefing-heading h2{font-size:21px}.briefing-heading p{font-size:11px}.brief-card h3{font-size:16px}}
+
 </style>
 </head>
 <body>
@@ -104,9 +129,9 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
   <div class="fresh" id="fresh" role="status"><span class="dot"></span><span id="freshText">뉴스 불러오는 중…</span></div>
 </section>
 <div class="notice" id="notice" role="status" hidden></div>
-<section class="hero" aria-label="오늘의 브리핑">
+<section class="hero" aria-label="오늘의 주요 뉴스">
   <div class="morning">
-    <div><div class="morning-label"><span class="sun" aria-hidden="true">☕</span><span>오늘의 모닝 브리핑</span></div><h2 id="leadTitle">뉴스를 불러오고 있어요.</h2><p id="leadSummary">분석이 완료된 소식을 정리하고 있습니다.</p></div>
+    <div><div class="morning-label"><span class="sun" aria-hidden="true">☕</span><span>오늘의 주요 뉴스</span></div><h2 id="leadTitle">뉴스를 불러오고 있어요.</h2><p id="leadSummary">분석이 완료된 소식을 정리하고 있습니다.</p></div>
     <div class="morning-bottom"><button type="button" class="hero-link" id="leadButton" disabled>핵심 뉴스 읽기 <span>↗</span></button><small id="leadMeta"></small></div>
   </div>
   <div class="overview">
@@ -118,6 +143,13 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
     </div>
     <div class="overview-foot"><span aria-hidden="true">🌿</span><span>핵심 뉴스는 중요도 <strong>80점 이상</strong>을 기준으로 선별합니다.</span></div>
   </div>
+</section>
+<section class="briefing-section" aria-labelledby="briefingTitle">
+  <div class="briefing-heading">
+    <h2 id="briefingTitle">☕ 오늘의 5분 브리핑</h2>
+    <p>오늘 수집 뉴스 우선 · 없는 분야는 최근 7일 참고</p>
+  </div>
+  <div class="briefing-grid" id="dailyBriefing" aria-live="polite"><div class="empty">브리핑을 준비하고 있어요.</div></div>
 </section>
 <div class="sections">
   <section class="feed-section" id="newsSection" aria-label="뉴스 탐색">
@@ -139,7 +171,7 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
   </aside>
 </div>
 </main>
-<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 4.1</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
+<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 4.2</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
 <div id="toast" class="toast" role="status" hidden></div>
 <noscript><div class="wrap notice">뉴스를 읽으려면 브라우저의 JavaScript를 활성화해 주세요.</div></noscript>
 <script>
@@ -220,6 +252,46 @@ function renderFeed(){
  if(!list.length){const empty=el("div","empty");empty.append(el("strong","",state.savedOnly?"스크랩한 뉴스가 없어요":state.error?"뉴스 파일을 불러올 수 없어요":"조건에 맞는 뉴스가 없어요"),el("span","",state.error?"배포 및 뉴스봇 실행 상태를 확인해 주세요.":state.savedOnly?"기사의 별 버튼을 눌러 저장해 보세요.":"기간, 카테고리 또는 검색 조건을 바꿔 보세요."));feed.append(empty);return}
  list.forEach(a=>feed.append(makeCard(a,savedIds)));
 }
+// 개인 Notion 데이터나 API 키를 요구하지 않는 공개 5분 브리핑.
+// 기존 공개 기사만 분류하며, 새 AI 호출 또는 시장 예측을 수행하지 않습니다.
+const BRIEFING_GROUPS=[
+ {key:"work",icon:"🎯",label:"업무·산업",cats:["pharma","sales"]},
+ {key:"economy",icon:"📈",label:"경제·시장",cats:["economy"]},
+ {key:"ai",icon:"🤖",label:"AI·디지털",cats:["tech","use"]}
+];
+function renderDailyBriefing(){
+ const grid=$id("dailyBriefing");
+ const today=kstDate(),earliest=weekStart();
+ const eligible=state.articles.filter(a=>a.date>=earliest&&a.date<=today&&a.score>=60);
+ grid.replaceChildren();
+ for(const group of BRIEFING_GROUPS){
+  const card=el("article","brief-card");card.dataset.brief=group.key;
+  const header=el("div","brief-card-head"),label=el("div","brief-card-label");
+  label.append(el("span","brief-card-icon",group.icon),el("span","",group.label));header.append(label);
+  const item=eligible.filter(a=>group.cats.includes(a.cat)).sort((a,b)=>b.date.localeCompare(a.date)||b.score-a.score||Number(b.analysis_mode==="본문 기반")-Number(a.analysis_mode==="본문 기반"))[0];
+  if(item){
+   header.append(el("span","score"+(item.score>=90?" high":""),"★ "+item.score+"점"));
+   const heading=el("h3","",item.title),long=item.summary.length>170;
+   const summary=el("p","brief-summary",long?item.summary.slice(0,170)+"…":item.summary);
+   card.append(header,heading,summary);
+   if(long){
+    const button=el("button","brief-expand","요약 더 보기 +");button.type="button";button.setAttribute("aria-expanded","false");
+    button.onclick=()=>{const expanded=button.getAttribute("aria-expanded")!=="true";button.setAttribute("aria-expanded",String(expanded));summary.textContent=expanded?item.summary:item.summary.slice(0,170)+"…";button.textContent=expanded?"요약 접기 −":"요약 더 보기 +"};
+    card.append(button);
+   }
+   const foot=el("div","brief-cardfoot"),recent=item.date!==today;
+   const date=el("span","brief-date"+(recent?" recent":""),(recent?"최근 참고 · "+item.date+" 수집":"오늘 수집")+" · "+item.analysis_mode);
+   let open;
+   if(item.demo){open=el("button","demo-link open-link","원문 보기 ↗");open.type="button";open.onclick=()=>openArticle(item)}
+   else{open=el("a","open-link","원문 보기 ↗");open.href=item.url;open.target="_blank";open.rel="noopener noreferrer"}
+   foot.append(date,open);card.append(foot);
+  }else{
+   card.append(header,el("p","brief-missing",state.error?"뉴스 데이터를 불러오지 못했어요.":"최근 7일 내 추천할 관련 뉴스가 없어요."));
+  }
+  grid.append(card);
+ }
+}
+
 function renderSummary(){
  const today=kstDate(),todays=state.articles.filter(a=>a.date===today);
  const top=todays.slice().sort((a,b)=>b.score-a.score||Number(b.analysis_mode==="본문 기반")-Number(a.analysis_mode==="본문 기반")).slice(0,5);
@@ -305,7 +377,7 @@ async function load(){
    if(!state.demo&&stale)showNotice("오늘 뉴스가 아직 업데이트되지 않았습니다. 최근 저장된 뉴스를 표시합니다."+(state.partial?" 이전 수집도 부분 완료되었습니다.":""));
    $id("period").value=state.articles.some(a=>a.date===today)?"today":"week";
  }catch(error){state.error=true;state.ready=true;showNotice("뉴스 데이터 파일을 불러오지 못했습니다. GitHub Actions 배포가 완료됐는지 확인해 주세요.",true);$id("freshText").textContent="데이터 연결 실패";$id("fresh").classList.add("stale")}
- renderSummary();renderCategories();renderFeed();
+ renderSummary();renderDailyBriefing();renderCategories();renderFeed();
 }
 $id("profile").value=state.profile;
 $id("profile").addEventListener("change",e=>{state.profile=e.target.value;write("our-news-profile",state.profile);renderFeed();toast(state.profile==="me"?"나의 프로필":"배우자 프로필")});
