@@ -115,6 +115,26 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
 .article[data-read="true"] .article-meta{opacity:.82}
 .run-status{font-size:11px;line-height:1.5;color:var(--muted);margin:9px 0 0}
 @media(max-width:560px){.quality-tools{gap:12px}.article-footer{flex-wrap:wrap}.article-actions{margin-left:auto}.read-button{font-size:11px;padding:6px 7px}}
+
+/* 4.4 국내 관심 종목 + 미국 공식 무료 위젯 */
+.market-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.market-subhead{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 7px}
+.market-subhead h3{font-size:13px;line-height:1.5;font-weight:800;margin:0}
+.market-subhead span{font-size:10px;color:var(--muted)}
+.market-layout .market-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.market-layout .market-value{font-size:clamp(21px,2vw,27px)}
+.market-name span:first-child{min-width:0;overflow-wrap:anywhere}
+.market-widget-wrap{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:9px 11px;box-shadow:var(--shadow)}
+#usMarketFrame{display:block;border:0;min-width:0;max-width:100%;background:transparent}
+.market-us-links{display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--green2);margin:7px 0}
+.market-us-links a:hover{text-decoration:underline}
+.market-fallback{font-size:11px;color:var(--muted);border-top:1px solid var(--line);padding-top:7px}
+.market-fallback summary{cursor:pointer;font-weight:700}
+.market-fallback .market-grid{margin-top:8px}
+.market-fallback .market-card{box-shadow:none}
+@media(max-width:900px){.market-layout{grid-template-columns:minmax(0,1fr);gap:14px}.market-layout .market-grid{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}}
+@media(max-width:560px){.market-layout .market-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.market-layout .market-value{font-size:21px}.market-layout{gap:10px}.market-widget-wrap{padding:7px 9px}}
+@media(max-width:330px){.market-layout .market-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -133,7 +153,21 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
 
 <section class="market-section" aria-label="주요 시장 지표">
   <div class="market-heading"><h2>📈 주요 시장 지표</h2><p class="market-caption">최근 확인된 종가 · 직전 거래일 대비</p></div>
-  <div id="marketGrid" class="market-grid" aria-live="polite"></div>
+  <div class="market-layout">
+    <div class="market-domestic">
+      <div class="market-subhead"><h3>🇰🇷 국내 시장</h3><span>종가 · 공공데이터</span></div>
+      <div id="marketGrid" class="market-grid" aria-live="polite"></div>
+    </div>
+    <div class="market-us">
+      <div class="market-subhead"><h3>🇺🇸 미국 시장</h3><span>지연 시세 · Quotelinks</span></div>
+      <div class="market-widget-wrap">
+        <iframe id="usMarketFrame" title="미국 지수: 나스닥 종합, S&P 500, 다우존스" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" width="100%" height="185"></iframe>
+        <p id="usMarketStatus" class="market-note" role="status">미국 지표를 불러오는 중입니다.</p>
+        <div class="market-us-links"><a href="https://kr.tradingview.com/symbols/NASDAQ-IXIC/" target="_blank" rel="noopener noreferrer">나스닥 종합 ↗</a><a href="https://kr.tradingview.com/symbols/SP-SPX/" target="_blank" rel="noopener noreferrer">S&amp;P 500 ↗</a></div>
+        <details id="usMarketFallback" class="market-fallback"><summary>마지막 수동 확인 종가</summary><div id="marketUSFallbackGrid" class="market-grid"></div></details>
+      </div>
+    </div>
+  </div>
   <p id="marketNote" class="market-note">거래일별 마감 데이터를 확인하고 있습니다.</p>
 </section>
 <section class="welcome">
@@ -188,7 +222,7 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
   </aside>
 </div>
 </main>
-<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 4.3</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
+<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 4.4</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
 <div id="toast" class="toast" role="status" hidden></div>
 <noscript><div class="wrap notice">뉴스를 읽으려면 브라우저의 JavaScript를 활성화해 주세요.</div></noscript>
 <script>
@@ -360,13 +394,33 @@ function renderSummary(){
  CATS.slice(1).forEach(c=>{const row=el("div","trend-row"),label=el("div","trend-label"),track=el("div","track"),bar=el("div","bar");label.append(el("span","",c.icon+" "+c.label),el("strong","",(counts[c.k]||0)+"건"));bar.style.width=((counts[c.k]||0)/max*100)+"%";track.append(bar);row.append(label,track);trend.append(row)});
 }
 
-// 종가 카드: 공개 시장 JSON을 별도로 불러옵니다. 시세 상세는 기존 외부 링크를 사용합니다.
-const MARKET_QUOTES=[
- {id:"kospi",name:"🇰🇷 코스피",digits:2,unit:"p",url:"https://kr.tradingview.com/symbols/KRX-KOSPI/"},
- {id:"nasdaq",name:"🇺🇸 나스닥 종합",digits:2,unit:"p",url:"https://kr.tradingview.com/symbols/NASDAQ-IXIC/"},
- {id:"sp500",name:"🇺🇸 S&P 500",digits:2,unit:"p",url:"https://kr.tradingview.com/symbols/SP-SPX/"},
- {id:"gold",name:"🪙 TIGER KRX금현물 (ETF)",digits:0,unit:"원",url:"https://kr.tradingview.com/symbols/KRX-0072R0/"}
+// 4.4 — 국내 종목은 공개 watchlist에서 동적으로 표시. 미국은 공식 위젯과 마지막 수동 확인값.
+const DEFAULT_MARKETS=[
+ {id:"kospi",type:"index",code:"KOSPI",name:"코스피"},
+ {id:"gold",type:"etf",code:"0072R0",name:"TIGER KRX금현물"}
 ];
+const US_FALLBACK=[
+ {id:"nasdaq",name:"나스닥 종합",digits:2,unit:"p",url:"https://kr.tradingview.com/symbols/NASDAQ-IXIC/"},
+ {id:"sp500",name:"S&P 500",digits:2,unit:"p",url:"https://kr.tradingview.com/symbols/SP-SPX/"}
+];
+function domesticMarkets(watchlist){
+ const rows=Array.isArray(watchlist)?watchlist:DEFAULT_MARKETS,seen=new Set();
+ return rows.slice(0,30).flatMap(item=>{
+   if(!item||typeof item.id!=="string"||typeof item.name!=="string"||typeof item.code!=="string"||!["index","stock","etf"].includes(item.type)||seen.has(item.id))return [];
+   const code=item.code.trim(),name=item.name.slice(0,60);
+   if(!name||!code)return [];
+   let url;
+   if(item.type==="index"){
+     if(code==="KOSPI"||code==="KOSDAQ")url="https://kr.tradingview.com/symbols/KRX-"+code+"/";
+     else url="https://www.data.go.kr/data/15094807/openapi.do";
+   }else{
+     if(!/^[A-Z0-9]{6}$/.test(code))return [];
+     url="https://finance.naver.com/item/main.naver?code="+encodeURIComponent(code);
+   }
+   seen.add(item.id);
+   return [{id:item.id,name:(item.type==="etf"?"🪙 ":item.type==="stock"?"📊 ":"🇰🇷 ")+name,digits:item.type==="index"?2:0,unit:item.type==="index"?"p":"원",url}];
+ });
+}
 function marketDate(value){return typeof value==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value}
 function validMarket(q){
  return q&&marketDate(q.date)&&marketDate(q.previous_date)&&q.previous_date<q.date&&q.date<=kstDate()&&
@@ -375,13 +429,13 @@ function validMarket(q){
 function marketNumber(n,digits){return n.toLocaleString("ko-KR",{minimumFractionDigits:digits,maximumFractionDigits:digits})}
 function marketSigned(n,digits){return (n>0?"+":n<0?"−":"")+marketNumber(Math.abs(n),digits)}
 function marketLink(url,text){const a=el("a","",text);a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a}
-function renderMarkets(quotes={},loading=false){
- const host=$id("marketGrid");if(!host)return;host.replaceChildren();
+function drawMarketCards(host,items,quotes,loading){
+ if(!host)return;host.replaceChildren();
  const today=kstDate();
- for(const item of MARKET_QUOTES){
+ for(const item of items){
    const card=el("article","market-card"),main=marketLink(item.url,"");main.className="market-main";main.setAttribute("aria-label",item.name+" 상세 시세 새 창에서 보기");
    const heading=el("div","market-name");heading.append(el("span","",item.name),el("span","","↗"));main.append(heading);
-   const q=quotes?.[item.id];
+   const q=Object.prototype.hasOwnProperty.call(quotes,item.id)?quotes[item.id]:null;
    if(validMarket(q)){
      const value=el("strong","market-value",marketNumber(q.close,item.digits));value.append(el("small","",item.unit));main.append(value);
      const factor=10**item.digits;
@@ -395,7 +449,7 @@ function renderMarkets(quotes={},loading=false){
      let link=null;
      try{const u=new URL(q.source_url);if(u.protocol==="https:"&&u.hostname&&!u.username&&!u.password)link=u.href}catch(e){}
      if(link)source.append(marketLink(link,String(q.source||"출처").slice(0,90)));
-     const labels={official:"공공데이터",manual:"수동 확인값",cached:"이전 수집값",fallback:"자동 수집 실패 · 이전 확인값"};
+     const labels={official:"공공데이터",manual:"수동 확인값",cached:"이전 수집값",fallback:"수동 확인값 유지"};
      const age=(Date.parse(today)-Date.parse(q.date))/86400000;
      source.append(el("span","market-status",(labels[q.status]||"확인된 종가")+(age>7?" · 오래된 값":"")));
      card.append(source);
@@ -405,21 +459,61 @@ function renderMarkets(quotes={},loading=false){
    }
    host.append(card);
  }
- $id("marketNote").textContent=loading?"거래일별 마감 데이터 확인 중…":"실시간 시세가 아닙니다. 주말·휴장일은 최근 거래일 종가를 유지합니다. 미국 지수는 수동 확인값이며, 국내 공공데이터는 다음 영업일 오후부터 제공됩니다.";
+}
+function renderMarkets(quotes={},loading=false,watchlist=null,checkedAt=""){
+ drawMarketCards($id("marketGrid"),domesticMarkets(watchlist),quotes,loading);
+ drawMarketCards($id("marketUSFallbackGrid"),US_FALLBACK,quotes,loading);
+ const checked=checkedAt?formatUpdate(checkedAt):"";
+ $id("marketNote").textContent=loading?"거래일별 마감 데이터 확인 중…":"국내 공공데이터는 다음 영업일 오후 1시 이후 업데이트됩니다. 주말·휴장일은 최근 확인값 유지."+(checked?" 수집 확인 "+checked:"");
 }
 async function loadMarkets(){
  renderMarkets({},true);
  try{
    const response=await fetch("./market_data.json",{cache:"no-store"});
    if(!response.ok)throw Error("Market HTTP "+response.status);
-   const data=await response.json();if(!data||!data.quotes||typeof data.quotes!=="object")throw Error("Market data format");
-   renderMarkets(data.quotes);
+   const data=await response.json();if(!data||!data.quotes||typeof data.quotes!=="object"||Array.isArray(data.quotes))throw Error("Market data format");
+   renderMarkets(data.quotes,false,data.watchlist,data.checked_at);
  }catch(e){
    renderMarkets();
    $id("marketNote").textContent="종가 파일을 아직 불러올 수 없습니다. 각 지표를 누르면 상세 시세를 확인할 수 있습니다.";
  }
 }
-function setTheme(theme){state.theme=theme==="dark"?"dark":"light";document.documentElement.dataset.theme=state.theme;$id("themeIcon").textContent=state.theme==="dark"?"☀️":"🌙";$id("themeButton").setAttribute("aria-label",state.theme==="dark"?"라이트 모드 켜기":"다크 모드 켜기");write("our-news-theme",state.theme)}
+// 외부 위젯은 별도의 sandbox 프레임에서 실행해 뉴스룸 스크랩/저장소에 접근하지 못하게 합니다.
+let usTheme="",usTimer=0;
+window.addEventListener("message",event=>{
+ const frame=$id("usMarketFrame"),msg=event.data;
+ if(!frame||event.source!==frame.contentWindow||!msg||msg.type!=="newsroom-us-widget")return;
+ if(Number.isFinite(msg.height))frame.height=String(Math.min(820,Math.max(40,Math.ceil(msg.height))));
+ if(msg.ready===true){
+   clearTimeout(usTimer);
+   $id("usMarketStatus").textContent="제공사 지연 시세 · 거래일에 따라 장중 값이 표시될 수 있습니다.";
+   $id("usMarketFallback").open=false;
+ }else if(msg.failed===true){
+   clearTimeout(usTimer);
+   $id("usMarketStatus").textContent="미국 위젯을 불러오지 못했습니다. 마지막 확인 종가 또는 상세 링크를 이용하세요.";
+   $id("usMarketFallback").open=true;
+ }
+});
+function loadUSWidget(theme){
+ const frame=$id("usMarketFrame");if(!frame||usTheme===theme)return;
+ usTheme=theme;clearTimeout(usTimer);frame.height="185";
+ $id("usMarketStatus").textContent="미국 지표를 불러오는 중입니다.";
+ const dark=theme==="dark";
+ frame.srcdoc=`<!DOCTYPE html><html lang="ko" style="color-scheme:${dark?"dark":"light"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:0;background:transparent;color:${dark?"#edf2fa":"#28362f"};font:12px system-ui,sans-serif}a{color:inherit}*{box-sizing:border-box}</style></head><body>
+ <div class="ql-indices" data-theme="${dark?"dark":"light"}">Market indices by <a href="https://www.quotelinks.com/" target="_blank" rel="noopener noreferrer">Quotelinks</a></div>
+ <script>
+ var root=document.querySelector('.ql-indices'),failed=false;
+ function report(){var text=root.innerText||'',ready=/[0-9][0-9,.]*\\s*%/.test(text);parent.postMessage({type:'newsroom-us-widget',height:Math.ceil(root.getBoundingClientRect().height)+4,ready:ready,failed:failed},'*');}
+ function widgetError(){failed=true;report();}
+ new ResizeObserver(report).observe(document.body);new MutationObserver(report).observe(root,{childList:true,subtree:true,characterData:true});window.addEventListener('load',report);setTimeout(report,400);
+ <\/script><script src="https://www.quotelinks.com/widgets/indices.js" async onerror="widgetError()"><\/script>
+ </body></html>`;
+ usTimer=setTimeout(()=>{
+   $id("usMarketStatus").textContent="시세를 아직 확인하지 못했습니다. 마지막 수동 확인 종가도 이용할 수 있습니다.";
+   $id("usMarketFallback").open=true;
+ },12000);
+}
+function setTheme(theme){state.theme=theme==="dark"?"dark":"light";document.documentElement.dataset.theme=state.theme;$id("themeIcon").textContent=state.theme==="dark"?"☀️":"🌙";$id("themeButton").setAttribute("aria-label",state.theme==="dark"?"라이트 모드 켜기":"다크 모드 켜기");write("our-news-theme",state.theme);loadUSWidget(state.theme)}
 function showNotice(text,error=false){const n=$id("notice");n.hidden=!text;n.textContent=text||"";n.classList.toggle("error",error)}
 function demoData(){
  // 로컬 HTML 미리보기용으로만 제공하는 가상 예시. 실제 보도 내용이 아니다.
