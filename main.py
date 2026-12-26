@@ -66,11 +66,18 @@ KEYWORDS = {
     "영업기획": '영업전략 OR "매출 예측" OR "영업 데이터 분석"',
     "자기계발": '"업무 생산성" OR "업무 혁신" OR "문제 해결 능력"',
 }
+# 기존 경제·경영 뉴스에 국내·미국 증시 및 금현물/ETF를 별도 RSS로 추가.
+# 후보를 번갈아 수집하여 한 주제에 편중되지 않게 합니다.
+ECONOMY_MARKET_KEYWORDS = (
+    '코스피 OR 나스닥 OR "S&P 500" OR "미국 증시" OR "주식시장" OR "미 연준"',
+    '"KRX 금현물" OR "TIGER KRX금현물" OR "국제 금값" OR "금 ETF" OR "금 현물" OR "금 시세"',
+)
+
 CATEGORY_CRITERIA = {
     "AI 신기술": "기술 혁신성 30, AI 학습 가치 30, 업무 활용 가능성 20, 정보 구체성 10, 신뢰도 10",
     "AI 실전 활용": "업무 자동화 35, 직접 실습 가능성 25, 생산성 향상 20, 새로운 활용법 10, 신뢰도 10",
     "제약·바이오": "산업 영향력 35, 영업기획 관련성 25, 정책 및 시장 변화 20, 전략적 시사점 10, 신뢰도 10",
-    "경제·경영": "경제 및 시장 영향력 35, 기업 경영 시사점 25, 영업 전략 관련성 20, 신규 정보 가치 10, 신뢰도 10",
+    "경제·경영": "거시경제·주식·금현물·ETF 시장 영향력 35, 가격 변동 원인과 유용한 데이터 25, 기업 경영 및 개인 금융 이해 20, 새로운 정보 가치 10, 출처 신뢰도 10",
     "영업기획": "실제 업무 활용도 40, 데이터 분석 활용도 25, 자동화 가능성 15, 전략적 가치 10, 신뢰도 10",
     "자기계발": "생산성 향상 30, 실천 가능성 30, 업무 역량 향상 20, 새로운 학습 가치 10, 신뢰도 10",
 }
@@ -430,6 +437,12 @@ def analyze_news(title, category, body, budget):
 너는 영업기획 담당자를 위한 AI 뉴스 분석가다. 공개 뉴스만 분석한다.
 사용자의 관심: 제약·바이오, 기업 전략, 매출 분석, AI 자동화, 바이브코딩,
 Python, HTML, GitHub, Notion, 업무 생산성 및 자기계발.
+경제·경영 분야에서는 금리·환율, 국내 및 미국 주식시장, 코스피·나스닥 종합·S&P 500,
+KRX 금현물 및 금현물 ETF, 원자재 시장의 변동 요인과 기업 실적을 관심 대상으로 삼는다.
+경제·경영 기사라면 변동 요인과 시장 파급효과가 명확한 뉴스를 우선하며,
+단순 주가 나열, 근거 없는 투자 전망, 급등주 추천, 광고성 기사는 낮게 평가한다.
+기사에 나온 수치의 시점과 단위를 표시하고 금현물 시세, 금현물 지수, ETF 가격을 구별한다.
+매수·매도 권유, 수익 보장, 근거 없는 목표가격은 제시하지 않는다.
 이번 카테고리: {category}
 평가 기준(총 100점): {CATEGORY_CRITERIA[category]}
 각 배점 안에서 평가하고 합산한 정수 score를 제공한다.
@@ -509,6 +522,20 @@ def add_to_notion(title, link, category, analysis, body):
 # ====================================================
 # 6. 뉴스 수집: 카테고리별 순환, 중복 제외, 안전 종료
 # ====================================================
+def round_robin_entries(entry_lists):
+    """거시경제, 주식, 금현물 후보를 한 건씩 순환하며 기존 중복 제거를 사용."""
+    active = [iter(entries) for entries in entry_lists]
+    while active:
+        remaining = []
+        for iterator in active:
+            try:
+                yield next(iterator)
+                remaining.append(iterator)
+            except StopIteration:
+                continue
+        active = remaining
+
+
 def fetch_news():
     seen_links, seen_titles = get_existing_news()
     budget = GeminiBudget()
@@ -518,17 +545,22 @@ def fetch_news():
     saved_counts = {category: 0 for category in KEYWORDS}
     stop_reason = ""
     for category, keyword in KEYWORDS.items():
-        try:
-            response = requests.get(make_rss_url(keyword), timeout=(10, 30))
-            response.raise_for_status()
-            feed = feedparser.parse(response.content)
-            if not feed.entries and getattr(feed, "bozo", False):
-                raise ValueError("RSS 형식 확인 필요")
-            feeds[category] = iter(feed.entries)
-            print(f"{CATEGORY_ICONS[category]}: 후보 {len(feed.entries)}개")
-        except Exception as error:
-            stats["rss_failed"] += 1
-            print(f"RSS 수집 실패 [{category}]: {safe_error(error)}")
+        queries = (keyword, *ECONOMY_MARKET_KEYWORDS) if category == "경제·경영" else (keyword,)
+        entry_lists = []
+        for i, query in enumerate(queries, 1):
+            try:
+                response = requests.get(make_rss_url(query), timeout=(10, 30))
+                response.raise_for_status()
+                feed = feedparser.parse(response.content)
+                if not feed.entries and getattr(feed, "bozo", False):
+                    raise ValueError("RSS 형식 확인 필요")
+                entry_lists.append(feed.entries)
+                print(f"{CATEGORY_ICONS[category]} ({i}/{len(queries)}): 후보 {len(feed.entries)}개")
+            except Exception as error:
+                stats["rss_failed"] += 1
+                print(f"RSS 수집 실패 [{category} {i}/{len(queries)}]: {safe_error(error)}")
+        if entry_lists:
+            feeds[category] = round_robin_entries(entry_lists)
 
     while feeds and stats["attempted"] < MAX_AI_ANALYSIS and not stop_reason:
         for category in list(feeds):
