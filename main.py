@@ -45,6 +45,9 @@ MAX_CLEANUP = 100         # 1회 최대 정리(미리보기 포함)
 MAX_BODY_CHARS = 12000
 MAX_DOWNLOAD_BYTES = 3_000_000
 API_DELAY = 3
+RSS_MAX_ATTEMPTS = 2      # 최초 요청 + 일시 오류에 한 번 재시도
+RSS_RETRY_DELAY = 4       # 초
+RSS_RETRY_STATUSES = {429, 500, 502, 503, 504}
 GEMINI_TIMEOUT = (10, 60)
 NEWSROOM_FILE = Path("newsroom_data.json")
 BRIEFING_FILE = Path("morning_briefing.md")
@@ -540,6 +543,45 @@ def round_robin_entries(entry_lists):
         active = remaining
 
 
+def get_rss_response(url):
+    """429/5xx 또는 일시 연결 오류에 한 번만 재시도. 권한 오류는 재시도하지 않음."""
+    for attempt in range(RSS_MAX_ATTEMPTS):
+        try:
+            response = requests.get(url, timeout=(5, 20))
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+            if attempt + 1 >= RSS_MAX_ATTEMPTS:
+                raise
+            print("RSS 연결 오류: 잠시 후 1회 재시도", flush=True)
+            time.sleep(RSS_RETRY_DELAY)
+            continue
+        if response.status_code in RSS_RETRY_STATUSES and attempt + 1 < RSS_MAX_ATTEMPTS:
+            # 서버의 Retry-After를 존중합니다. 긴 대기를 요구하면 이 피드는 건너뜁니다.
+            wait = RSS_RETRY_DELAY
+            retry_after = response.headers.get("Retry-After")
+            if retry_after:
+                try:
+                    wait = max(wait, int(retry_after))
+                except ValueError:
+                    # HTTP-date 형식도 지원. 해석할 수 없으면 재시도하지 않음.
+                    from email.utils import parsedate_to_datetime
+                    from datetime import timezone
+                    try:
+                        retry_time = parsedate_to_datetime(retry_after)
+                        if retry_time.tzinfo is None:
+                            retry_time = retry_time.replace(tzinfo=timezone.utc)
+                        wait = max(wait, (retry_time - datetime.now(timezone.utc)).total_seconds())
+                    except (TypeError, ValueError, OverflowError):
+                        response.raise_for_status()
+                if wait > 30:
+                    response.raise_for_status()
+            print(f"RSS HTTP {response.status_code}: {wait:.0f}초 후 1회 재시도", flush=True)
+            time.sleep(wait)
+            continue
+        response.raise_for_status()
+        return response
+    raise RuntimeError("RSS 재시도 한도 도달")
+
+
 def fetch_news():
     seen_links, seen_titles = get_existing_news()
     budget = GeminiBudget()
@@ -553,8 +595,7 @@ def fetch_news():
         entry_lists = []
         for i, query in enumerate(queries, 1):
             try:
-                response = requests.get(make_rss_url(query), timeout=(10, 30))
-                response.raise_for_status()
+                response = get_rss_response(make_rss_url(query))
                 feed = feedparser.parse(response.content)
                 if not feed.entries and getattr(feed, "bozo", False):
                     raise ValueError("RSS 형식 확인 필요")
@@ -847,7 +888,7 @@ def private_briefing_blocks(records, details, today, partial):
         "기사별 기존 AI 분석을 선별했으며 새로운 사실을 생성하지 않습니다."
     )
     if partial:
-        status += "\n이번 뉴스 수집은 일부 완료되었습니다."
+        status += "\n이번 뉴스 수집이 완전히 완료되지 않았습니다. 기존 저장 뉴스도 포함합니다."
     result = [brief_block(BRIEFING_STATUS_LABEL, brief_rich(status))]
     for label, categories in BRIEFING_SECTIONS:
         article = choose_brief_article(records, categories)
@@ -1068,6 +1109,10 @@ def build_briefing(stats, stop_reason):
         )
     else:
         overview = "오늘 저장된 분석 뉴스가 없습니다. 수집 로그 또는 API 한도를 확인하세요."
+    if stats.get("rss_failed") == len(KEYWORDS) + len(ECONOMY_MARKET_KEYWORDS):
+        overview += " 모든 Google 뉴스 RSS 요청에 실패해 신규 수집 없이 기존 저장 뉴스를 표시합니다."
+    elif stats.get("rss_failed"):
+        overview += " 일부 뉴스 RSS 요청이 실패했습니다."
     if stop_reason:
         overview += " 이번 수집은 API 요청 제한에 따라 일부만 진행되었습니다."
     # 공개용 후보 데이터에는 본문 원문, API 키, 개인 업무 메모, 스크랩,
@@ -1140,7 +1185,14 @@ def main():
     stats, stopped = fetch_news()
 
     if stats["rss_failed"] == len(KEYWORDS) + len(ECONOMY_MARKET_KEYWORDS):
-        raise RuntimeError("모든 뉴스 RSS 수집 실패")
+        # Google RSS 전체 장애라면 Gemini를 추가 호출하거나 오래된 뉴스를 정리하지 않습니다.
+        # Notion에 이미 저장된 뉴스로 공개 JSON 및 개인 브리핑을 준비하고 시장 지표 단계로 진행.
+        # Notion 연결/조회 자체가 실패하면 예외를 그대로 올려 사이트가 빈 데이터로 덮이지 않게 합니다.
+        print("::warning::모든 Google 뉴스 RSS 수집 실패. 신규 기사 없이 기존 저장 뉴스로 사이트를 준비합니다.", flush=True)
+        build_briefing(stats, stopped)
+        print("RSS 전체 실패: 뉴스 자동 정리 건너뜀. 시장 지표 준비 및 배포 단계로 진행합니다.", flush=True)
+        print("===== AI NEWSROOM 4.2.1 실행 종료 (RSS 장애, 기존 데이터 유지) =====", flush=True)
+        return
     if stats["failed"] and stats["analyzed"] == 0 and not stopped:
         raise RuntimeError("뉴스 분석 전체 실패")
     if stats["saved"] == 0 and stats["analyzed"] > stats["low_score"]:
