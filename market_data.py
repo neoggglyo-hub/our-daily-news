@@ -7,6 +7,7 @@ import json
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -22,6 +23,14 @@ CACHE = ROOT / "market_cache.json"
 OUTPUT = ROOT / "market_data.json"
 KST = ZoneInfo("Asia/Seoul")
 BASE = "https://apis.data.go.kr/1160100"
+
+# 4.4.1: 세 API를 병렬 수집하되 동일 서비스는 순차 요청합니다.
+# 네트워크 장애 시 주소/종목코드 변형을 재시도하지 않습니다.
+CONNECT_TIMEOUT = 3
+READ_TIMEOUT = 7
+COLLECTION_BUDGET = 40
+BUDGET_MESSAGE = "수집 시간 예산 소진"
+NETWORK_MESSAGE = "연결 또는 응답 시간 초과"
 
 # 공공데이터포털 신청 서비스 3종
 SERVICES = {
@@ -217,7 +226,7 @@ def secret_for(kind):
     return (os.getenv(SERVICES[kind][2], "").strip() or os.getenv("PUBLIC_DATA_API_KEY", "").strip())
 
 
-def fetch_official(item, key, today, get=requests.get):
+def fetch_official(item, key, today, get=requests.get, deadline=None):
     if not key:
         return None, "인증키 미등록"
     service, operation, _, _ = SERVICES[item["type"]]
@@ -228,26 +237,114 @@ def fetch_official(item, key, today, get=requests.get):
     last_error = "응답 없음"
     for suffix in ("_V3", ""):
         for selector in selectors(item):
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining < 1:
+                    return None, BUDGET_MESSAGE
+                connect_timeout = min(CONNECT_TIMEOUT, remaining / 2)
+                read_timeout = min(READ_TIMEOUT, remaining / 2)
+            else:
+                connect_timeout, read_timeout = CONNECT_TIMEOUT, READ_TIMEOUT
+
             try:
-                response = get(f"{BASE}/{service}/{operation}{suffix}", params={**params, **selector}, timeout=(5, 12))
-                if response.status_code in (401, 403, 429):
-                    return None, f"HTTP {response.status_code} (권한/호출 한도 확인)"
-                if not response.ok:
-                    last_error = f"HTTP {response.status_code}"
-                    continue
+                response = get(f"{BASE}/{service}/{operation}{suffix}",
+                               params={**params, **selector},
+                               timeout=(connect_timeout, read_timeout))
+            except requests.RequestException:
+                # 접속 장애면 종목코드나 URL을 바꿔도 해결되지 않습니다.
+                # API 키가 포함된 URL과 예외 원문은 로그에 남기지 않습니다.
+                return None, NETWORK_MESSAGE
+
+            status = response.status_code
+            if status in (401, 403, 429):
+                return None, f"HTTP {status} (권한/호출 한도 확인)"
+            if status == 408 or status >= 500:
+                return None, f"HTTP {status} (서버 응답 장애)"
+            if not response.ok:
+                last_error = f"HTTP {status}"
+                # 경로나 요청 변수 형식이 다른 경우에만 호환 경로를 확인.
+                if status not in (400, 404, 405, 422):
+                    return None, last_error
+                continue
+            try:
                 quote = market_rows(item, extract_rows(response.json()), today)
                 return quote, "정상"
             except ApiResponseError as exc:
                 last_error = str(exc)
                 if exc.terminal:
                     return None, last_error
-            except requests.RequestException:
-                last_error = "연결 또는 응답 시간 초과"
-            except (KeyError, ValueError, TypeError, InvalidOperation):
+            except (KeyError, ValueError, TypeError, InvalidOperation, AttributeError):
                 last_error = "유효한 최근 두 거래일을 확인하지 못함"
-            # URL/응답/예외 원문을 로그에 출력하지 않아 인증키를 보호합니다.
-            time.sleep(0.2)
+            # 응답은 정상으로 도착했지만 거래일/종목 식별자가 맞지 않을 때만
+            # 호환 코드 및 경로를 사용합니다.
+            time.sleep(0.15)
     return None, last_error
+
+
+def service_unavailable(reason):
+    if reason in (NETWORK_MESSAGE, BUDGET_MESSAGE, "인증키 미등록"):
+        return True
+    if reason.startswith("HTTP "):
+        parts = reason.split()
+        try:
+            status = int(parts[1])
+        except (IndexError, ValueError):
+            return False
+        return status in (401, 403, 408, 429) or status >= 500
+    return reason in {f"API 응답코드 {code}" for code in ("20", "22", "30", "31", "32")}
+
+
+def collect_service(items, key, today, deadline, get=requests.get):
+    """서비스별 단일 요청 흐름으로 과도한 API 호출을 막습니다."""
+    result = {}
+    blocked = None
+    for item in items:
+        if blocked:
+            result[item["id"]] = (None, f"동일 API 장애로 추가 조회 생략 ({blocked})")
+            continue
+        if time.monotonic() >= deadline:
+            result[item["id"]] = (None, BUDGET_MESSAGE)
+            continue
+        print(f"조회: {item['name']}", flush=True)
+        quote, reason = fetch_official(item, key, today, get=get, deadline=deadline)
+        result[item["id"]] = (quote, reason)
+        if quote:
+            print(f"  {item['name']}: {quote['date']} 확인", flush=True)
+        else:
+            print(f"  {item['name']}: {reason}", flush=True)
+            if service_unavailable(reason):
+                blocked = reason
+    return result
+
+
+def collect_official_quotes(items, today, budget=COLLECTION_BUDGET):
+    """지수·ETF·주식 3개 독립 서비스를 동시에 수집."""
+    groups = {kind: [] for kind in SERVICES}
+    for item in items:
+        groups[item["type"]].append(item)
+    deadline = time.monotonic() + budget
+    result = {}
+
+    def run_group(kind, group):
+        # 같은 서비스의 연결을 재사용해 TLS 연결 비용을 줄입니다.
+        with requests.Session() as session:
+            return collect_service(group, secret_for(kind), today, deadline,
+                                   get=session.get)
+
+    print(f"국내 시장지표 병렬 수집: {len(items)}개 / 조회 시작 시간 예산 {budget}초",
+          flush=True)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = {pool.submit(run_group, kind, group): group
+                   for kind, group in groups.items() if group}
+        for future in as_completed(futures):
+            group = futures[future]
+            try:
+                result.update(future.result())
+            except Exception:
+                # API 키 또는 개인 설정이 포함될 수 있는 예외 원문은 출력하지 않습니다.
+                for item in group:
+                    result[item["id"]] = (None, "서비스 수집 중 오류")
+    return result
 
 
 def atomic_json(path, data):
@@ -297,6 +394,7 @@ def main():
     symbols = [row["id"] for row in items] + list(US_SYMBOLS)
     manual = read_quotes(SEED, today, symbols)
     cached = read_quotes(CACHE, today, symbols)
+    fresh_quotes = collect_official_quotes(items, today)
     saved = {}
     output = {s: {**manual[s], "status": "manual"} for s in US_SYMBOLS if s in manual}
     for item in items:
@@ -309,7 +407,7 @@ def main():
             saved[symbol] = previous
             if not quote or previous["date"] >= quote["date"]:
                 quote, status = previous, "cached"
-        fresh, reason = fetch_official(item, secret_for(kind), today)
+        fresh, reason = fresh_quotes.get(symbol, (None, "수집 결과 없음"))
         if fresh:
             if symbol not in saved or fresh["date"] >= saved[symbol]["date"]:
                 saved[symbol] = fresh
@@ -325,7 +423,10 @@ def main():
             print(f"::warning::{item['name']}: 확인된 종가 없음")
     # 이전 4.3 배포 코드가 읽는 필드와 호환됩니다.
     atomic_json(CACHE, saved)
-    atomic_json(OUTPUT, {"version": 1, "checked_at": now.isoformat(), "quotes": output, "watchlist": items})
+    atomic_json(OUTPUT, {"version": 1, "checked_at": datetime.now(KST).isoformat(), "quotes": output, "watchlist": items})
+    verified = sum(1 for quote, _ in fresh_quotes.values() if quote)
+    print(f"공식 API 조회 성공: {verified}/{len(items)}개 / 확인된 값 표시: "
+          f"{sum(1 for item in items if item['id'] in output)}/{len(items)}개", flush=True)
     return 0
 
 
