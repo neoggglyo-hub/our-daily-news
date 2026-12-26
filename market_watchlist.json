@@ -1,14 +1,9 @@
 {
   "domestic": [
-    {
-      "type": "index",
-      "code": "KOSPI",
-      "name": "코스피"
-    },
-    {
-      "type": "etf",
-      "code": "0072R0",
-      "name": "TIGER KRX금현물"
-    }
+    {"type": "index", "code": "KOSPI", "name": "코스피"},
+    {"type": "index", "code": "KOSDAQ", "name": "코스닥"},
+    {"type": "etf", "code": "0072R0", "name": "TIGER KRX금현물"},
+    {"type": "stock", "code": "005930", "name": "삼성전자"},
+    {"type": "stock", "code": "000660", "name": "SK하이닉스"}
   ]
 }
