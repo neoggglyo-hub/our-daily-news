@@ -22,7 +22,7 @@ jobs:
 
       - name: 필요한 파이썬 패키지 설치
         run: |
-          pip install requests feedparser pytz
+          pip install requests feedparser pytz trafilatura
 
       - name: AI 뉴스봇 실행
         env:
