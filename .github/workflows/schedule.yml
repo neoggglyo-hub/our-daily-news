@@ -43,6 +43,7 @@ jobs:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NOTION_BRIEFING_PAGE_ID: ${{ secrets.NOTION_BRIEFING_PAGE_ID }}
         run: python -u main.py
 
       - name: 공개 사이트용 파일만 별도 준비
@@ -67,7 +68,7 @@ jobs:
               return {key: article[key] for key in allowed_fields}
 
           output = {
-              "version": "4.0",
+              "version": "4.2",
               "date": data["date"],
               "updated_at": data["updated_at"],
               "articles": [public_article(a) for a in data["articles"]],
@@ -103,4 +104,3 @@ jobs:
       - name: 사이트 배포
         id: deployment
         uses: actions/deploy-pages@v4
-
