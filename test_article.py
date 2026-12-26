@@ -8,154 +8,143 @@ from googlenewsdecoder import gnewsdecoder
 from urllib.parse import urlparse
 
 
+# 테스트 설정
+MAX_TEST = 5
+
+RSS_URL = (
+    "https://news.google.com/rss/search"
+    "?q=AI+자동화&hl=ko&gl=KR&ceid=KR:ko"
+)
+
 HEADERS = {
     "User-Agent": "Mozilla/5.0"
-}
-
-RSS_FEEDS = {
-    "Google 뉴스": (
-        "https://news.google.com/rss/search"
-        "?q=AI+자동화&hl=ko&gl=KR&ceid=KR:ko"
-    ),
-    "ZDNet Korea": (
-        "https://zdnet.co.kr/news/news_xml.asp"
-    ),
-    "TechCrunch": (
-        "https://techcrunch.com/feed/"
-    )
 }
 
 success = 0
 failed = 0
 
+print("==========================")
+print("기사 본문 추출 테스트 4.0")
+print("==========================")
 
-def extract_article(url):
+# 1. 뉴스 수집
+response = requests.get(
+    RSS_URL,
+    headers=HEADERS,
+    timeout=30
+)
 
-    response = requests.get(
-        url,
-        headers=HEADERS,
-        timeout=(10, 20)
-    )
+response.raise_for_status()
 
-    response.raise_for_status()
+feed = feedparser.parse(response.content)
 
-    print("최종 주소:", response.url)
-    print("접속 상태:", response.status_code)
+print(f"수집된 뉴스: {len(feed.entries)}개")
 
-    if urlparse(response.url).hostname == "news.google.com":
-        return False
-
-    text = trafilatura.extract(
-        response.text,
-        include_comments=False,
-        include_tables=False
-    )
-
-    if text and len(text) >= 300:
-
-        print("본문 추출 성공!")
-        print("본문 글자 수:", len(text))
-
-        return True
-
-    print("본문 추출 실패")
-    return False
+if not feed.entries:
+    raise RuntimeError("수집된 뉴스가 없습니다.")
 
 
-for source, rss_url in RSS_FEEDS.items():
+# 2. 기사별 본문 추출
+for i, article in enumerate(feed.entries[:MAX_TEST], 1):
 
-    print("\n========================")
-    print("뉴스 출처:", source)
-    print("========================")
+    print("\n==========================")
+    print(f"기사 테스트 {i}/{MAX_TEST}")
+    print("==========================")
+    print("기사 제목:", article.title)
 
     try:
 
+        # Google 뉴스 주소 변환
+        decoded = gnewsdecoder(
+            article.link,
+            interval=1
+        )
+
+        print("주소 변환 결과:", decoded)
+
+        # 기존 오류 수정: status → success
+        if not decoded.get("success"):
+
+            print("주소 변환 실패")
+            failed += 1
+            continue
+
+        original_url = decoded.get("decoded_url", "")
+
+        parsed = urlparse(original_url)
+
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.hostname
+            or parsed.hostname == "news.google.com"
+        ):
+            print("유효하지 않은 기사 주소")
+            failed += 1
+            continue
+
+        print("원본 기사 주소 변환 성공!")
+        print("원본 주소:", original_url)
+
+        # 실제 언론사 기사 접속
         response = requests.get(
-            rss_url,
+            original_url,
             headers=HEADERS,
-            timeout=20
+            timeout=(10, 20)
         )
 
         response.raise_for_status()
 
-        feed = feedparser.parse(response.content)
+        print("기사 접속 상태:", response.status_code)
 
-        print("수집된 뉴스:", len(feed.entries))
-
-        if not feed.entries:
-            print("RSS 뉴스 없음")
+        if urlparse(response.url).hostname == "news.google.com":
+            print("원본 기사 접속 실패")
             failed += 1
             continue
 
-        for article in feed.entries[:2]:
+        # 기사 본문 추출
+        text = trafilatura.extract(
+            response.text,
+            include_comments=False,
+            include_tables=False
+        )
 
-            print("\n기사 제목:", article.title)
+        if text and len(text) >= 300:
 
-            try:
+            success += 1
 
-                url = article.link
+            print("기사 본문 추출 성공!")
+            print("본문 글자 수:", len(text))
 
-                if source == "Google 뉴스":
+            print("\n[기사 본문 미리보기]")
+            print("--------------------------")
+            print(text[:500])
+            print("--------------------------")
 
-                    print("Google 주소 변환 시도")
+        else:
 
-                    decoded = gnewsdecoder(
-                        url,
-                        interval=1
-                    )
-
-                    print("주소 변환 결과:", decoded)
-
-                    if not decoded.get("status"):
-
-                        failed += 1
-                        continue
-
-                    url = decoded.get("decoded_url", "")
-
-                parsed = urlparse(url)
-
-                if (
-                    parsed.scheme not in ("http", "https")
-                    or not parsed.hostname
-                ):
-                    failed += 1
-                    continue
-
-                print("기사 주소:", url)
-
-                if extract_article(url):
-
-                    success += 1
-
-                else:
-
-                    failed += 1
-
-            except Exception as e:
-
-                failed += 1
-                print("오류 유형:", type(e).__name__)
-                print("오류 내용:", str(e))
-
-            finally:
-
-                time.sleep(2)
+            failed += 1
+            print("본문 추출 실패 또는 본문 부족")
 
     except Exception as e:
 
         failed += 1
-        print("RSS 수집 오류:", str(e))
+        print("오류 유형:", type(e).__name__)
+        print("오류 내용:", str(e))
+
+    finally:
+
+        time.sleep(2)
 
 
-print("\n========================")
+# 3. 최종 결과
+print("\n==========================")
 print("최종 테스트 결과")
-print("========================")
+print("==========================")
 
 print(f"본문 추출 성공: {success}개")
-print(f"처리 실패: {failed}건")
+print(f"본문 추출 실패: {failed}개")
 
 if success == 0:
-    raise RuntimeError("모든 본문 추출 테스트 실패")
+    raise RuntimeError("모든 기사 본문 추출 실패")
 
 print("기사 본문 추출 테스트 완료!")
