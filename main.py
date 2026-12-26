@@ -6,7 +6,7 @@ import requests
 import feedparser
 import pytz
 import trafilatura
-from googlenewsdecoder import new_decoderv1
+from googlenewsdecoder import gnewsdecoder as new_decoderv1
 from urllib.parse import urlparse
 
 from datetime import datetime, timedelta
