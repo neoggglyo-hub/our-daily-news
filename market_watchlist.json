@@ -1,0 +1,14 @@
+{
+  "domestic": [
+    {
+      "type": "index",
+      "code": "KOSPI",
+      "name": "코스피"
+    },
+    {
+      "type": "etf",
+      "code": "0072R0",
+      "name": "TIGER KRX금현물"
+    }
+  ]
+}
