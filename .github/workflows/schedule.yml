@@ -46,6 +46,19 @@ jobs:
           NOTION_BRIEFING_PAGE_ID: ${{ secrets.NOTION_BRIEFING_PAGE_ID }}
         run: python -u main.py
 
+      - name: 이전 시장 종가 캐시 복원
+        uses: actions/cache@v4
+        with:
+          path: market_cache.json
+          key: market-closes-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            market-closes-v1-
+
+      - name: 최근 거래일 시장 종가 준비
+        env:
+          PUBLIC_DATA_API_KEY: ${{ secrets.PUBLIC_DATA_API_KEY }}
+        run: python -u market_data.py
+
       - name: 공개 사이트용 파일만 별도 준비
         run: |
           python - <<'PY'
@@ -68,7 +81,7 @@ jobs:
               return {key: article[key] for key in allowed_fields}
 
           output = {
-              "version": "4.2",
+              "version": "4.2.1",
               "date": data["date"],
               "updated_at": data["updated_at"],
               "articles": [public_article(a) for a in data["articles"]],
@@ -79,6 +92,21 @@ jobs:
           shutil.copyfile("index.html", target / "index.html")
           (target / "newsroom_data.json").write_text(
               json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8"
+          )
+          # 종가 스크립트가 검증한 공개 데이터만 추가합니다.
+          # 원본 캐시, API 키, 수동 입력 원본 및 개인 브리핑은 배포하지 않습니다.
+          market = json.loads(Path("market_data.json").read_text(encoding="utf-8"))
+          safe_market_fields = ("date", "close", "previous_date", "previous_close",
+                                "source", "source_url", "status")
+          safe_quotes = {
+              symbol: {k: market["quotes"][symbol][k] for k in safe_market_fields}
+              for symbol in ("kospi", "nasdaq", "sp500", "gold")
+              if symbol in market["quotes"]
+          }
+          (target / "market_data.json").write_text(
+              json.dumps({"version": 1, "checked_at": market["checked_at"],
+                          "quotes": safe_quotes}, ensure_ascii=False, indent=2),
+              encoding="utf-8"
           )
           (target / ".nojekyll").touch()
           print(f"공개 사이트 준비 완료: {len(output['articles'])}건")
