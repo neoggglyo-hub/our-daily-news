@@ -80,12 +80,23 @@ jobs:
                   raise ValueError("뉴스 항목 형식 오류")
               return {key: article[key] for key in allowed_fields}
 
+          # 공개에 필요한 실행 상태 및 집계 숫자만 추가합니다.
+          run = data.get("run", {})
+          def safe_count(value):
+              return value if type(value) is int and 0 <= value <= 1000000 else 0
+
           output = {
-              "version": "4.2.1",
+              "version": "4.3",
               "date": data["date"],
               "updated_at": data["updated_at"],
               "articles": [public_article(a) for a in data["articles"]],
-              "run": {"partial": bool(data.get("run", {}).get("partial"))},
+              "run": {
+                  "partial": bool(run.get("partial")),
+                  "rss_unavailable": bool(run.get("rss_unavailable")),
+                  "saved": safe_count(run.get("saved")),
+                  "relevance_filtered": safe_count(run.get("relevance_filtered")),
+                  "no_body_skipped": safe_count(run.get("no_body_skipped")),
+              },
           }
           target = Path("_site")
           target.mkdir(exist_ok=True)
