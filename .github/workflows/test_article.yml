@@ -7,6 +7,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - name: 저장소 불러오기
@@ -18,7 +19,8 @@ jobs:
           python-version: '3.11'
 
       - name: 패키지 설치
-        run: pip install requests feedparser trafilatura
+        run: |
+          pip install requests feedparser trafilatura googlenewsdecoder
 
       - name: 기사 본문 추출 테스트
         run: python -u test_article.py
