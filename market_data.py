@@ -1,14 +1,13 @@
-"""AI Newsroom 4.2.1 — 종가 데이터 수집 (Gemini/Notion과 독립).
-
-무료 국내 자동 수집: 공공데이터포털에 아래 두 API 활용 신청 후
-GitHub Secret PUBLIC_DATA_API_KEY 등록. 미국 지수는 market_closes.json에서
-직접 확인한 두 거래일의 종가와 출처를 변경합니다.
-개인용 시세 API를 공개 사이트에 무단 재배포하지 않습니다.
+"""AI Newsroom 4.4 — 국내 종가 수집 및 인증키 연결 확인.
+실제 수집은 market_watchlist.json에 있는 종목을 처리합니다.
+--check는 대표 3종목의 API 연결만 진단하며 파일이나 사이트를 바꾸지 않습니다.
 """
+import argparse
 import json
 import os
 import re
-from datetime import datetime, timedelta, date
+import time
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -17,28 +16,85 @@ from zoneinfo import ZoneInfo
 import requests
 
 ROOT = Path(__file__).resolve().parent
+WATCHLIST = ROOT / "market_watchlist.json"
 SEED = ROOT / "market_closes.json"
 CACHE = ROOT / "market_cache.json"
 OUTPUT = ROOT / "market_data.json"
-
 KST = ZoneInfo("Asia/Seoul")
-SYMBOLS = ("kospi", "nasdaq", "sp500", "gold")
-OFFICIAL = {
-    "kospi": ("금융위원회 · KRX", "https://www.data.go.kr/data/15094807/openapi.do"),
-    "gold": ("금융위원회 · KRX", "https://www.data.go.kr/data/15094806/openapi.do"),
-}
 BASE = "https://apis.data.go.kr/1160100"
+
+# 공공데이터포털 신청 서비스 3종
+SERVICES = {
+    "index": ("GetMarketIndexInfoService_V3", "getStockMarketIndex", "PUBLIC_DATA_INDEX_API_KEY", "15094807"),
+    "etf": ("GetSecuritiesProductInfoService_V3", "getETFPriceInfo", "PUBLIC_DATA_ETF_API_KEY", "15094806"),
+    "stock": ("GetStockSecuritiesInfoService_V3", "getStockPriceInfo", "PUBLIC_DATA_STOCK_API_KEY", "15094808"),
+}
+DEFAULT_DOMESTIC = [
+    {"type": "index", "code": "KOSPI", "name": "코스피"},
+    {"type": "etf", "code": "0072R0", "name": "TIGER KRX금현물"},
+]
+US_SYMBOLS = ("nasdaq", "sp500")
+INDEX_ALIASES = {"KOSPI": ("코스피", "KOSPI"), "KOSDAQ": ("코스닥", "KOSDAQ")}
 
 
 def normalize(value):
-    return re.sub(r"[^\w]", "", str(value)).lower()
+    return re.sub(r"[^\w]", "", str(value)).casefold()
+
+
+def short_code(value):
+    value = str(value).strip().upper()
+    # 일부 API는 단축코드 앞에 A를 붙입니다.
+    if re.fullmatch(r"A[0-9A-Z]{6}", value):
+        return value[1:]
+    return value
+
+
+def public_source(kind):
+    return "금융위원회 · KRX", f"https://www.data.go.kr/data/{SERVICES[kind][3]}/openapi.do"
+
+
+def validate_item(item):
+    if not isinstance(item, dict) or item.get("type") not in SERVICES:
+        raise ValueError("관심 종목 type 오류: index, stock, etf 중 선택")
+    kind = item["type"]
+    code = item.get("code")
+    name = item.get("name")
+    if not isinstance(code, str) or not isinstance(name, str):
+        raise ValueError("code 및 name은 따옴표로 감싼 문자열이어야 합니다.")
+    code, name = code.strip(), name.strip()
+    if not code or not name or len(code) > 60 or len(name) > 60:
+        raise ValueError("관심 종목 code/name 길이 오류")
+    if kind == "index":
+        code = code.upper() if code.upper() in INDEX_ALIASES else code
+        symbol = ("kospi" if code == "KOSPI" else "kosdaq" if code == "KOSDAQ" else f"index_{normalize(code)}")
+        if not normalize(code):
+            raise ValueError("지수명 오류")
+    else:
+        code = short_code(code)
+        if not re.fullmatch(r"[0-9A-Z]{6}", code):
+            raise ValueError("종목코드는 6자리 영문·숫자입니다. 앞의 0도 유지하세요.")
+        symbol = "gold" if kind == "etf" and code == "0072R0" else f"{kind}_{code.lower()}"
+    return {"id": symbol, "type": kind, "code": code, "name": name}
+
+
+def read_watchlist():
+    if not WATCHLIST.exists():
+        rows = DEFAULT_DOMESTIC
+    else:
+        rows = json.loads(WATCHLIST.read_text(encoding="utf-8"))["domestic"]
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 30:
+        raise ValueError("관심 종목은 1~30개를 등록하세요.")
+    items = [validate_item(row) for row in rows]
+    if len({row["id"] for row in items}) != len(items):
+        raise ValueError("중복된 관심 종목이 있습니다.")
+    return items
 
 
 def close_value(value):
     if isinstance(value, bool):
         raise ValueError("종가 형식 오류")
     number = Decimal(str(value).replace(",", "").strip())
-    if not number.is_finite() or number <= 0 or number > 1e10:
+    if not number.is_finite() or not 0 < number <= 10**10:
         raise ValueError("종가 범위 오류")
     return float(number)
 
@@ -51,13 +107,11 @@ def iso_date(value):
 
 
 def valid_quote(item, today):
-    if not isinstance(item, dict):
-        raise ValueError("종가 데이터 형식 오류")
     current = iso_date(item["date"])
     previous = iso_date(item["previous_date"])
     if not previous < current <= today.isoformat():
         raise ValueError("거래일 오류")
-    if (date.fromisoformat(current) - date.fromisoformat(previous)).days > 21:
+    if (date.fromisoformat(current) - date.fromisoformat(previous)).days > 30:
         raise ValueError("비교할 두 거래일의 간격 오류")
     source_url = item["source_url"]
     parsed = urlsplit(source_url)
@@ -66,14 +120,12 @@ def valid_quote(item, today):
     source = str(item["source"]).strip()
     if not source or len(source) > 90:
         raise ValueError("출처 이름 오류")
-    return {
-        "date": current, "close": close_value(item["close"]),
-        "previous_date": previous, "previous_close": close_value(item["previous_close"]),
-        "source": source, "source_url": source_url,
-    }
+    return {"date": current, "close": close_value(item["close"]),
+            "previous_date": previous, "previous_close": close_value(item["previous_close"]),
+            "source": source, "source_url": source_url}
 
 
-def read_quotes(path, today):
+def read_quotes(path, today, symbols):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -83,38 +135,57 @@ def read_quotes(path, today):
         return {}
     result = {}
     if isinstance(data, dict):
-        for symbol in SYMBOLS:
-            if symbol not in data:
-                continue
-            try:
-                result[symbol] = valid_quote(data[symbol], today)
-            except (KeyError, ValueError, TypeError, InvalidOperation):
-                print(f"::warning::{symbol} 저장 종가 형식 오류")
+        for symbol in symbols:
+            if symbol in data:
+                try:
+                    result[symbol] = valid_quote(data[symbol], today)
+                except (KeyError, ValueError, TypeError, InvalidOperation):
+                    print(f"::warning::{symbol} 저장 종가 형식 오류")
     return result
+
+
+class ApiResponseError(Exception):
+    def __init__(self, label, terminal=False):
+        super().__init__(label)
+        self.terminal = terminal
 
 
 def extract_rows(payload):
     response = payload["response"]
-    if str(response.get("header", {}).get("resultCode")) not in ("00", "0"):
-        raise ValueError("공공데이터 API 응답 오류")
+    header = response.get("header") or {}
+    code = str(header.get("resultCode", ""))
+    if code not in ("00", "0"):
+        safe_code = code if re.fullmatch(r"[0-9]{1,4}", code) else "unknown"
+        raise ApiResponseError(f"API 응답코드 {safe_code}", safe_code in {"20", "22", "30", "31", "32"})
     body = response.get("body") or {}
-    # 날짜 및 종목 조건으로 결과가 100건을 초과하면 누락된 거래일로 계산하지 않음.
     if int(body.get("totalCount", 0)) > 100:
-        raise ValueError("조회 결과 초과")
+        raise ValueError("조회 결과가 100건을 초과해 비교 보류")
     items = body.get("items") or {}
-    rows = items.get("item", []) if isinstance(items, dict) else []
+    if isinstance(items, dict):
+        rows = items.get("item", []) or []
+    elif isinstance(items, list):
+        rows = items
+    else:
+        rows = []
     return [rows] if isinstance(rows, dict) else rows
 
 
-def market_rows(symbol, rows, today):
+def matches(item, row):
+    if item["type"] == "index":
+        aliases = INDEX_ALIASES.get(item["code"], (item["code"],))
+        return normalize(row.get("idxNm", "")) in {normalize(a) for a in aliases}
+    row_code = short_code(row.get("srtnCd", ""))
+    if row_code:
+        return row_code == item["code"]
+    # TIGER KRX금현물의 기존 ISIN 조건도 호환합니다.
+    return item["id"] == "gold" and row.get("isinCd") == "KR70072R0006"
+
+
+def market_rows(item, rows, today):
     closes = {}
     for row in rows:
-        if symbol == "kospi":
-            if normalize(row.get("idxNm", "")) not in {"코스피", "kospi"}:
-                continue
-        else:
-            if row.get("isinCd") != "KR70072R0006" and normalize(row.get("itmsNm", "")) != "tigerkrx금현물":
-                continue
+        if not isinstance(row, dict) or not matches(item, row):
+            continue
         try:
             trade_date = iso_date(row["basDt"])
             close = close_value(row["clpr"])
@@ -126,44 +197,57 @@ def market_rows(symbol, rows, today):
             closes[trade_date] = close
     days = sorted(closes, reverse=True)
     if len(days) < 2:
-        raise ValueError("거래일 두 개 미확인")
-    source, url = OFFICIAL[symbol]
-    return valid_quote({
-        "date": days[0], "close": closes[days[0]],
-        "previous_date": days[1], "previous_close": closes[days[1]],
-        "source": source, "source_url": url,
-    }, today)
+        raise ValueError("동일 종목의 거래일 두 개 미확인")
+    source, url = public_source(item["type"])
+    return valid_quote({"date": days[0], "close": closes[days[0]],
+                        "previous_date": days[1], "previous_close": closes[days[1]],
+                        "source": source, "source_url": url}, today)
 
 
-def fetch_official(symbol, key, today, get=requests.get):
-    # V3 서비스의 기능 경로 및 이전 경로 모두 대응.
-    if symbol == "kospi":
-        service, operation = "GetMarketIndexInfoService_V3", "getStockMarketIndex"
-        filters = [{"idxNm": "코스피"}, {"idxNm": "KOSPI"}]
-    else:
-        service, operation = "GetSecuritiesProductInfoService_V3", "getETFPriceInfo"
-        filters = [{"isinCd": "KR70072R0006"}, {"itmsNm": "TIGER KRX금현물"}]
-    params = {
-        "serviceKey": unquote(key.strip()), "resultType": "json",
-        "pageNo": "1", "numOfRows": "100",
-        "beginBasDt": (today - timedelta(days=16)).strftime("%Y%m%d"),
-        "endBasDt": today.strftime("%Y%m%d"),
-    }
+def selectors(item):
+    if item["type"] == "index":
+        return [{"idxNm": v} for v in INDEX_ALIASES.get(item["code"], (item["code"],))]
+    code = item["code"]
+    if item["id"] == "gold":
+        return [{"srtnCd": code}, {"srtnCd": "A" + code}, {"isinCd": "KR70072R0006"}]
+    return [{"srtnCd": code}, {"srtnCd": "A" + code}]
+
+
+def secret_for(kind):
+    return (os.getenv(SERVICES[kind][2], "").strip() or os.getenv("PUBLIC_DATA_API_KEY", "").strip())
+
+
+def fetch_official(item, key, today, get=requests.get):
+    if not key:
+        return None, "인증키 미등록"
+    service, operation, _, _ = SERVICES[item["type"]]
+    params = {"serviceKey": unquote(key.strip()), "resultType": "json",
+              "pageNo": "1", "numOfRows": "100",
+              "beginBasDt": (today - timedelta(days=25)).strftime("%Y%m%d"),
+              "endBasDt": (today + timedelta(days=1)).strftime("%Y%m%d")}
+    last_error = "응답 없음"
     for suffix in ("_V3", ""):
-        for selector in filters:
+        for selector in selectors(item):
             try:
-                response = get(f"{BASE}/{service}/{operation}{suffix}",
-                               params={**params, **selector}, timeout=(5, 12))
-                # 권한·한도 문제는 재시도를 반복하지 않습니다.
+                response = get(f"{BASE}/{service}/{operation}{suffix}", params={**params, **selector}, timeout=(5, 12))
                 if response.status_code in (401, 403, 429):
-                    return None
-                response.raise_for_status()
-                rows = extract_rows(response.json())
-                return market_rows(symbol, rows, today)
-            except (requests.RequestException, KeyError, ValueError, TypeError, InvalidOperation):
-                # API URL, 서비스키, 응답 원문은 로그에 출력하지 않습니다.
-                continue
-    return None
+                    return None, f"HTTP {response.status_code} (권한/호출 한도 확인)"
+                if not response.ok:
+                    last_error = f"HTTP {response.status_code}"
+                    continue
+                quote = market_rows(item, extract_rows(response.json()), today)
+                return quote, "정상"
+            except ApiResponseError as exc:
+                last_error = str(exc)
+                if exc.terminal:
+                    return None, last_error
+            except requests.RequestException:
+                last_error = "연결 또는 응답 시간 초과"
+            except (KeyError, ValueError, TypeError, InvalidOperation):
+                last_error = "유효한 최근 두 거래일을 확인하지 못함"
+            # URL/응답/예외 원문을 로그에 출력하지 않아 인증키를 보호합니다.
+            time.sleep(0.2)
+    return None, last_error
 
 
 def atomic_json(path, data):
@@ -172,41 +256,78 @@ def atomic_json(path, data):
     temporary.replace(path)
 
 
+def print_quote(name, quote, status):
+    delta = quote["close"] - quote["previous_close"]
+    percent = delta / quote["previous_close"] * 100
+    print(f"{name}: {quote['date']} 종가 {quote['close']:,.2f} / "
+          f"전 거래일 {quote['previous_date']} {quote['previous_close']:,.2f} / "
+          f"{delta:+,.2f} ({percent:+.2f}%) / {status}")
+
+
+def check_apis(today):
+    # 테스트용 삼성전자는 실제 관심 종목 설정에 추가하지 않습니다.
+    examples = [*DEFAULT_DOMESTIC, {"type": "stock", "code": "005930", "name": "삼성전자 (연결 확인용)"}]
+    print("===== AI NEWSROOM 4.4: 국내 API 연결 확인 =====")
+    passed = 0
+    for raw in examples:
+        item = validate_item(raw)
+        # 연결 확인에서는 반드시 각각의 신규 Secret을 사용합니다.
+        env_name = SERVICES[item["type"]][2]
+        quote, message = fetch_official(item, os.getenv(env_name, "").strip(), today)
+        if quote:
+            passed += 1
+            print_quote(item["name"], quote, "연결 성공")
+        else:
+            print(f"::error::{item['name']} 연결 실패: {message} / Secret {env_name}")
+    print(f"API 연결 확인: {passed}/3 성공")
+    print("뉴스 수집, Notion 저장, 사이트 배포, 캐시 변경 없음")
+    return 0 if passed == 3 else 1
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true", help="API 연결 확인 전용, 파일 변경 없음")
+    args = parser.parse_args()
     now = datetime.now(KST)
     today = now.date()
-    manual = read_quotes(SEED, today)
-    cached = read_quotes(CACHE, today)
-    key = os.getenv("PUBLIC_DATA_API_KEY", "").strip()
-    # 캐시에는 공식 API 출처 데이터만 저장. 수동 종가는 새 입력 파일이 우선.
-    saved = {s: q for s, q in cached.items()
-             if s in OFFICIAL and (q["source"], q["source_url"]) == OFFICIAL[s]}
-    output = {}
-    for symbol in SYMBOLS:
+    if args.check:
+        return check_apis(today)
+
+    items = read_watchlist()
+    symbols = [row["id"] for row in items] + list(US_SYMBOLS)
+    manual = read_quotes(SEED, today, symbols)
+    cached = read_quotes(CACHE, today, symbols)
+    saved = {}
+    output = {s: {**manual[s], "status": "manual"} for s in US_SYMBOLS if s in manual}
+    for item in items:
+        symbol = item["id"]
+        kind = item["type"]
         quote = manual.get(symbol)
         status = "manual"
-        if symbol in OFFICIAL:
-            previous = saved.get(symbol)
-            if previous and (not quote or previous["date"] >= quote["date"]):
-                quote = previous
-                status = "cached"
-            fresh = fetch_official(symbol, key, today) if key else None
-            if fresh:
-                if not previous or fresh["date"] >= previous["date"]:
-                    saved[symbol] = fresh
-                if not quote or fresh["date"] >= quote["date"]:
-                    quote, status = fresh, "official"
-            if status != "official":
-                status = "cached" if status == "cached" else ("fallback" if key else "manual")
-                print(f"{symbol}: {'자동 수집 값 없음/이전 확인값 유지' if key else '자동 수집 키 미설정'}")
+        previous = cached.get(symbol)
+        if previous and (previous["source"], previous["source_url"]) == public_source(kind):
+            saved[symbol] = previous
+            if not quote or previous["date"] >= quote["date"]:
+                quote, status = previous, "cached"
+        fresh, reason = fetch_official(item, secret_for(kind), today)
+        if fresh:
+            if symbol not in saved or fresh["date"] >= saved[symbol]["date"]:
+                saved[symbol] = fresh
+            if not quote or fresh["date"] >= quote["date"]:
+                quote, status = fresh, "official"
+        if status != "official":
+            status = "cached" if status == "cached" else "fallback"
+            print(f"::warning::{item['name']}: {reason if not fresh else '더 최근의 확인값 유지'}")
         if quote:
-            output[symbol] = {**quote, "status": status}
-            print(f"{symbol}: {quote['date']} / {status}")
+            output[symbol] = {**quote, "status": status, "name": item["name"], "type": kind, "code": item["code"]}
+            print_quote(item["name"], quote, status)
         else:
-            print(f"::warning::{symbol}: 확인된 종가 없음")
+            print(f"::warning::{item['name']}: 확인된 종가 없음")
+    # 이전 4.3 배포 코드가 읽는 필드와 호환됩니다.
     atomic_json(CACHE, saved)
-    atomic_json(OUTPUT, {"version": 1, "checked_at": now.isoformat(), "quotes": output})
+    atomic_json(OUTPUT, {"version": 1, "checked_at": now.isoformat(), "quotes": output, "watchlist": items})
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
