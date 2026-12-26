@@ -1,0 +1,31 @@
+name: Market Data (4.4)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: 국내 시장지표 API 연결 확인
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 저장소 불러오기
+        uses: actions/checkout@v5
+
+      - name: 파이썬 설치
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 필요한 패키지 설치
+        run: pip install requests
+
+      - name: 공공데이터 API 3종 연결 확인
+        env:
+          PUBLIC_DATA_INDEX_API_KEY: ${{ secrets.PUBLIC_DATA_INDEX_API_KEY }}
+          PUBLIC_DATA_ETF_API_KEY: ${{ secrets.PUBLIC_DATA_ETF_API_KEY }}
+          PUBLIC_DATA_STOCK_API_KEY: ${{ secrets.PUBLIC_DATA_STOCK_API_KEY }}
+        run: python -u market_data.py --check
