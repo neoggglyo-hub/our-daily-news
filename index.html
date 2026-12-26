@@ -54,6 +54,22 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
 :root[data-theme="dark"] .tag[data-cat="other"]{background:#293448;color:#c5d2e5}
 :root[data-theme="dark"] .notice{background:#30291f;border-color:#6c5835;color:#f0d69d}
 :root[data-theme="dark"] .notice.error{background:#39282e;border-color:#81545d;color:#f3bac1}
+
+/* 4.1 — 주요 시장 지표: 공식 TradingView 시세 위젯 */
+.market-section{margin:0 0 23px}
+.market-heading{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.market-heading h2{margin:0;font-size:17px;letter-spacing:-.45px}
+.market-caption{margin:0;font-size:11px;color:var(--muted)}
+.market-caption a{font-weight:750;color:var(--green2);text-decoration:underline;text-underline-offset:2px}
+.market-strip{border:1px solid var(--line);background:var(--surface);border-radius:15px;padding:4px 0 1px;overflow:hidden;box-shadow:var(--shadow)}
+.market-strip .tradingview-widget-container,.market-strip .tradingview-widget-container__widget{width:100%;min-width:0;min-height:70px}
+.market-strip .tradingview-widget-container__widget iframe{max-width:100%}
+.market-strip .tradingview-widget-copyright{font-size:10px;line-height:1.25;color:var(--muted);text-align:right;padding:0 12px 4px}
+.market-strip .tradingview-widget-copyright a{color:var(--muted)}
+.market-unavailable{display:block;color:var(--muted);font-size:12px;padding:10px 14px}
+.market-links{display:flex;flex-wrap:wrap;gap:4px 13px;padding:4px 12px 7px;color:var(--muted);font-size:11px;border-top:1px solid var(--line)}
+.market-links a{font-weight:650}
+@media(max-width:560px){.market-heading{gap:2px;align-items:flex-start;flex-direction:column}.market-section{margin-bottom:18px}.market-caption{font-size:10px}.market-links{gap:4px 10px}}
 </style>
 </head>
 <body>
@@ -69,6 +85,20 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
 </div>
 </header>
 <main class="wrap">
+
+
+<section class="market-section" aria-label="주요 시장 지표">
+  <div class="market-heading"><h2>📈 주요 시장 지표</h2><p class="market-caption">전 거래일 종가 대비 · 시장별 지연 시세 · <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a></p></div>
+  <div class="market-strip">
+    <div id="marketTape"><span class="market-unavailable">시세를 불러오는 중…</span></div>
+    <nav class="market-links" aria-label="종목별 상세 시세">
+      <a href="https://kr.tradingview.com/symbols/KRX-KOSPI/" target="_blank" rel="noopener noreferrer">🇰🇷 코스피 ↗</a>
+      <a href="https://kr.tradingview.com/symbols/NASDAQ-IXIC/" target="_blank" rel="noopener noreferrer">나스닥 종합 ↗</a>
+      <a href="https://kr.tradingview.com/symbols/SP-SPX/" target="_blank" rel="noopener noreferrer">S&amp;P 500 ↗</a>
+      <a href="https://kr.tradingview.com/symbols/KRX-0072R0/" target="_blank" rel="noopener noreferrer">🪙 TIGER KRX금현물(ETF) ↗</a>
+    </nav>
+  </div>
+</section>
 <section class="welcome">
   <div><p class="eyebrow" id="editionDate">오늘의 뉴스</p><h1>오늘, 우리에게 필요한 뉴스</h1><p>일상과 업무에 도움이 되는 소식을 한곳에서 만나보세요.</p></div>
   <div class="fresh" id="fresh" role="status"><span class="dot"></span><span id="freshText">뉴스 불러오는 중…</span></div>
@@ -109,7 +139,7 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
   </aside>
 </div>
 </main>
-<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 4.0</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
+<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 4.1</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
 <div id="toast" class="toast" role="status" hidden></div>
 <noscript><div class="wrap notice">뉴스를 읽으려면 브라우저의 JavaScript를 활성화해 주세요.</div></noscript>
 <script>
@@ -207,7 +237,34 @@ function renderSummary(){
  const trend=$id("trend");trend.replaceChildren();const max=Math.max(1,...Object.values(counts));
  CATS.slice(1).filter(c=>c.k!=="other"||counts.other).forEach(c=>{const row=el("div","trend-row"),label=el("div","trend-label"),track=el("div","track"),bar=el("div","bar");label.append(el("span","",c.icon+" "+c.label),el("strong","",(counts[c.k]||0)+"건"));bar.style.width=((counts[c.k]||0)/max*100)+"%";track.append(bar);row.append(label,track);trend.append(row)});
 }
-function setTheme(theme){state.theme=theme==="dark"?"dark":"light";document.documentElement.dataset.theme=state.theme;$id("themeIcon").textContent=state.theme==="dark"?"☀️":"🌙";$id("themeButton").setAttribute("aria-label",state.theme==="dark"?"라이트 모드 켜기":"다크 모드 켜기");write("our-news-theme",state.theme)}
+
+// TradingView 공식 Ticker Tape 임베드: 현재가와 전 거래일 대비 변동폭/등락률.
+ // API 키나 Gemini 요청을 쓰지 않으며 뉴스 로딩과 완전히 독립적으로 동작합니다.
+const MARKET_QUOTES=[
+ {proName:"KRX:KOSPI",description:"코스피"},
+ {proName:"NASDAQ:IXIC",description:"나스닥 종합"},
+ {proName:"SP:SPX",description:"S&P 500"},
+ {proName:"KRX:0072R0",description:"TIGER KRX금현물"}
+];
+let marketTheme="";
+function renderMarkets(theme){
+ if(marketTheme===theme)return;
+ const host=$id("marketTape");if(!host)return;
+ marketTheme=theme;
+ const container=el("div","tradingview-widget-container");
+ const inner=el("div","tradingview-widget-container__widget");
+ const copyright=el("div","tradingview-widget-copyright");
+ const credit=el("a","blue-text","시세 제공");credit.href="https://www.tradingview.com/markets/";credit.target="_blank";credit.rel="noopener noreferrer nofollow";
+ copyright.append(credit,el("span","trademark"," by TradingView"));
+ const script=el("script");script.type="text/javascript";script.async=true;
+ script.src="https://s3.tradingview.com/external-embedding/embed-widget-ticker-tape.js";
+ script.textContent=JSON.stringify({symbols:MARKET_QUOTES,showSymbolLogo:true,colorTheme:theme,isTransparent:true,displayMode:"regular",locale:"kr"});
+ script.onerror=()=>{if(marketTheme===theme)inner.replaceChildren(el("span","market-unavailable","시세 연결 실패 · 아래 종목별 링크에서 확인해 주세요."))};
+ container.append(inner,copyright);
+ host.replaceChildren(container);
+ container.append(script);
+}
+function setTheme(theme){state.theme=theme==="dark"?"dark":"light";document.documentElement.dataset.theme=state.theme;$id("themeIcon").textContent=state.theme==="dark"?"☀️":"🌙";$id("themeButton").setAttribute("aria-label",state.theme==="dark"?"라이트 모드 켜기":"다크 모드 켜기");write("our-news-theme",state.theme);renderMarkets(state.theme)}
 function showNotice(text,error=false){const n=$id("notice");n.hidden=!text;n.textContent=text||"";n.classList.toggle("error",error)}
 function demoData(){
  // 로컬 HTML 미리보기용으로만 제공하는 가상 예시. 실제 보도 내용이 아니다.
@@ -261,4 +318,3 @@ setTheme(state.theme);renderCategories();load();
 </script>
 </body>
 </html>
-
