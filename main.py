@@ -1,4 +1,4 @@
-"""OUR DAILY NEWS / AI Newsroom 4.2.1
+"""OUR DAILY NEWS / AI Newsroom 4.3
 기존 뉴스 수집 및 공개 사이트, 선택적 개인 Notion 브리핑 연동.
 자동 삭제는 테스트 모드가 기본이며, 공개용 JSON은 로컬에만 생성됩니다.
 """
@@ -34,7 +34,9 @@ KST = pytz.timezone("Asia/Seoul")
 MAX_AI_ANALYSIS = 30      # 분석 후보 최대 수
 MAX_API_CALLS = 30        # 재시도까지 포함한 Gemini 실제 호출 상한
 MAX_NEWS = 5              # 카테고리별 최대 신규 저장 수
-MIN_SCORE = 60
+MIN_SCORE = 70           # 관련성이 높은 뉴스만 저장
+MIN_TITLE_SCORE = 75     # 제목 기반은 더 엄격하게 평가
+MIN_PRACTICE_SCORE = 80  # 오늘의 기사 실습 후보
 SIMILARITY_THRESHOLD = 0.85
 LOOKBACK_DAYS = 7
 RETENTION_DAYS = 14
@@ -60,31 +62,36 @@ CATEGORY_ICONS = {
     "AI 실전 활용": "⚡ AI 실전 활용",
     "제약·바이오": "💊 제약·바이오",
     "경제·경영": "📈 경제·경영",
-    "영업기획": "🎯 영업기획",
-    "자기계발": "🚀 자기계발",
 }
+# 기존 Notion 카테고리 옵션을 보존. 영업기획·자기계발은 신규 수집만 중단.
 KEYWORDS = {
-    "AI 신기술": 'ChatGPT OR Claude OR Gemini OR "AI 에이전트"',
-    "AI 실전 활용": '"바이브코딩" OR "AI 자동화" OR "AI 활용 사례"',
-    "제약·바이오": '제약산업 OR 신약 OR 제약사 OR "약가 정책"',
-    "경제·경영": '금리 OR 환율 OR "경제 전망" OR "기업 전략"',
-    "영업기획": '영업전략 OR "매출 예측" OR "영업 데이터 분석"',
-    "자기계발": '"업무 생산성" OR "업무 혁신" OR "문제 해결 능력"',
+    "AI 신기술": '("ChatGPT" OR "Claude" OR "Gemini" OR "AI 에이전트" OR "오픈소스 AI") (출시 OR 업데이트 OR 기능 OR 모델 OR API)',
+    "AI 실전 활용": '("바이브코딩" OR "AI 에이전트" OR "ChatGPT" OR "Claude" OR "Gemini") ("자동화" OR "워크플로" OR "업무 활용" OR "실습" OR "튜토리얼")',
+    "제약·바이오": '("제약산업" OR "제약사" OR "신약" OR "의약품" OR "약가") ("약가" OR "보험급여" OR "식약처" OR "허가" OR "시장" OR "실적" OR "정책" OR "임상")',
+    "경제·경영": '금리 OR 환율 OR "경제 전망" OR "기업 전략" OR "기업 실적"',
 }
-# 기존 경제·경영 뉴스에 국내·미국 증시 및 금현물/ETF를 별도 RSS로 추가.
-# 후보를 번갈아 수집하여 한 주제에 편중되지 않게 합니다.
+# 영업기획의 실무 역량을 AI 실전 활용 안에 집중.
+AI_PRACTICAL_KEYWORDS = (
+    '("엑셀" OR "Power Query" OR "파이썬" OR "Python" OR "SQL") ("AI" OR "ChatGPT" OR "Gemini") ("데이터 분석" OR "매출 분석" OR "보고서 자동화" OR "업무 자동화" OR "수요 예측")',
+    '("GitHub Actions" OR "Notion" OR "노션" OR "AI 자동화" OR "n8n") ("자동화" OR "API" OR "연동" OR "실습" OR "구축 사례")',
+)
 ECONOMY_MARKET_KEYWORDS = (
     '코스피 OR 나스닥 OR "S&P 500" OR "미국 증시" OR "주식시장" OR "미 연준"',
     '"KRX 금현물" OR "TIGER KRX금현물" OR "국제 금값" OR "금 ETF" OR "금 현물" OR "금 시세"',
 )
-
+EXTRA_QUERIES = {"AI 실전 활용": AI_PRACTICAL_KEYWORDS, "경제·경영": ECONOMY_MARKET_KEYWORDS}
+RSS_QUERY_COUNT = sum(1 + len(EXTRA_QUERIES.get(category, ())) for category in KEYWORDS)
 CATEGORY_CRITERIA = {
-    "AI 신기술": "기술 혁신성 30, AI 학습 가치 30, 업무 활용 가능성 20, 정보 구체성 10, 신뢰도 10",
-    "AI 실전 활용": "업무 자동화 35, 직접 실습 가능성 25, 생산성 향상 20, 새로운 활용법 10, 신뢰도 10",
-    "제약·바이오": "산업 영향력 35, 영업기획 관련성 25, 정책 및 시장 변화 20, 전략적 시사점 10, 신뢰도 10",
-    "경제·경영": "거시경제·주식·금현물·ETF 시장 영향력 35, 가격 변동 원인과 유용한 데이터 25, 기업 경영 및 개인 금융 이해 20, 새로운 정보 가치 10, 출처 신뢰도 10",
-    "영업기획": "실제 업무 활용도 40, 데이터 분석 활용도 25, 자동화 가능성 15, 전략적 가치 10, 신뢰도 10",
-    "자기계발": "생산성 향상 30, 실천 가능성 30, 업무 역량 향상 20, 새로운 학습 가치 10, 신뢰도 10",
+    "AI 신기술": "새로운 제품·기능·모델의 구체적 변화 35, 실제 사용 가능성 25, 기존 대비 개선점 20, 검증 근거와 출처 20",
+    "AI 실전 활용": "영업기획·데이터·반복업무 적용성 35, 재현 가능한 방법·필요 자료 35, 실제 시간 절약·성과 검증 20, 출처 신뢰도 10",
+    "제약·바이오": "국내 제약시장·영업기획 영향 35, 약가·급여·허가·정책·경쟁/실적 변화 30, 실행 가능한 관찰 포인트 20, 출처 신뢰도 15",
+    "경제·경영": "거시경제·증시·금현물 시장 영향 35, 가격 변동 원인과 유용한 데이터 25, 기업 경영 시사점 20, 확인 가능한 출처와 구체성 20",
+}
+CATEGORY_GATE = {
+    "AI 신기술": "실제 AI 도구·모델·API의 공개 또는 검증 가능한 중요한 기능 변화가 있어야 한다. 투자유치·행사·AI를 주변적으로 언급한 기사는 제외.",
+    "AI 실전 활용": "본문에 재현 가능한 도구·방법·작업 과정 또는 구체적 적용 사례가 있어야 한다. 영업기획자의 보고서 작성, 데이터 분석, 매출 예측, 업무 자동화 중 실제 따라할 근거가 없는 홍보나 행사 기사는 제외.",
+    "제약·바이오": "약가·급여·규제·허가·임상 결과·제약시장 경쟁·제품/기업 실적 등 산업 변화가 명확해야 한다. 단순 행사·봉사·수상·채용 기사는 제외.",
+    "경제·경영": "시장·금리·환율·실적 등 의미 있는 변화와 이유 또는 수치가 구체적이어야 한다. 단순 인사·시상·행사·광고·종목 추천은 제외.",
 }
 
 NOTION_API = "https://api.notion.com/v1"
@@ -450,9 +457,17 @@ KRX 금현물 및 금현물 ETF, 원자재 시장의 변동 요인과 기업 실
 매수·매도 권유, 수익 보장, 근거 없는 목표가격은 제시하지 않는다.
 이번 카테고리: {category}
 평가 기준(총 100점): {CATEGORY_CRITERIA[category]}
-각 배점 안에서 평가하고 합산한 정수 score를 제공한다.
-90점 이상 핵심, 80~89점 추천, 70~79점 관심, 60~69점 참고, 60점 미만 제외.
-키워드 일치만으로 높게 평가하지 않는다. 출처의 주장과 검증된 사실을 구분한다.
+아래 관련성 통과 조건은 필수이며, 점수와 별개로 먼저 판단한다.
+{CATEGORY_GATE[category]}
+공통 제외: 기관 자체 행사·간담회·순수 시상식, 학교 학생 대회와 독서 행사,
+시험 일정, 지역 행사, 단순 홍보, 일반 자기계발 격언, 사용법 없는 성공담.
+단어만 겹치는 기사는 영업기획 담당자에게 의미가 있다는 식으로 억지 연결하지 말 것.
+기사의 핵심 주제가 정확히 맞고 본문/제목에 구체적 근거가 있을 때만
+relevant=true, 아니면 false로 하며 selection_reason에 판단의 근거를 한 문장으로 작성한다.
+false이면 반드시 69점 이하. 각 배점 안에서 평가하고 합산한 정수 score를 제공한다.
+90점 이상 핵심, 80~89점 추천, 70~79점 관심, 70점 미만 제외.
+제목 기반은 명백한 핵심 변화가 있을 때만 통과하며 저장 기준은 75점 이상이다.
+출처의 주장과 검증된 사실을 구분한다.
 본문이 있다면 핵심 사건 및 기사 속 수치와 조건을 짧게 요약하되,
 원문을 길게 인용하지 말고 자기 말로 요약한다. 본문에 없는 사실은 쓰지 않는다.
 본문이 없다면 제목 기반임을 명시하고 중요도를 최대 79점으로 제한한다.
@@ -461,12 +476,14 @@ KRX 금현물 및 금현물 ETF, 원자재 시장의 변동 요인과 기업 실
 summary: 두세 문장 이내로 공개 뉴스 핵심 요약, 회사 내부 정보나 개인정보 제외.
 reason: 개인의 업무/학습에 중요한 이유.
 idea: 영업기획 담당자가 적용할 구체적 행동, 필요한 입력 자료 및 확인할 지표를 한두 문장으로 제안한다. 해당 없으면 빈 문자열.
-practice: 초보자가 가상 데이터로 20분 안에 할 수 있는 기사 관련 과제 한 가지.
-준비할 가상 자료, 단계별 실행 방법(최대 3단계), 완료 후 확인할 산출물을 간결히 제시한다.
+practice: AI 실전 활용 또는 신기술의 본문에 기반한 실습 가능한 경우에만,
+초보자가 가상 데이터로 20분 안에 할 수 있는 기사 관련 과제 한 가지.
+필요한 구체적인 가상 데이터 예시, 사용할 도구, 따라할 단계(최대 3단계)와 검증 가능한 산출물/완료 기준을 간결히 제시한다.
+"조사해 보세요", "뉴스를 읽어 보세요"처럼 산출물이 없는 과제는 빈 문자열로 응답한다.
 실제 회사·고객 정보 또는 비밀키를 입력하라고 하지 않는다. 관련성이 없으면 빈 문자열.
 영어 학습 과제는 만들지 않는다. 모든 텍스트는 한국어로, 간결하게 작성한다.
 다음 JSON 객체만 반환한다:
-{{"summary":"핵심 내용","score":75,"reason":"이유","idea":"적용 제안","practice":"실습 과제"}}
+{{"relevant":true,"selection_reason":"기사 내용에 근거한 관련성 판단","summary":"핵심 내용","score":75,"reason":"이유","idea":"적용 제안","practice":"실습 과제"}}
 """
     prompt += "\n기사 데이터: " + json.dumps(
         {"title": title, "category": category, "body": body},
@@ -491,7 +508,9 @@ practice: 초보자가 가상 데이터로 20분 안에 할 수 있는 기사 �
     analysis = json.loads(answer)
     if not isinstance(analysis, dict):
         raise ValueError("AI 응답이 JSON 객체가 아님")
-    for key in ("summary", "reason", "idea", "practice"):
+    if type(analysis.get("relevant")) is not bool:
+        raise ValueError("AI 관련성 판단 누락")
+    for key in ("summary", "reason", "idea", "practice", "selection_reason"):
         if not isinstance(analysis.get(key), str):
             raise ValueError(f"AI 분석 항목 오류: {key}")
     if not analysis["summary"].strip():
@@ -501,6 +520,11 @@ practice: 초보자가 가상 데이터로 20분 안에 할 수 있는 기사 �
         raise ValueError("AI 중요도 점수 오류")
     if not body:
         analysis["score"] = min(score, 79)
+        analysis["practice"] = ""
+    # 관련성 판단이 false이면 모델 점수가 높아도 저장하지 않음.
+    if not analysis["relevant"] or not analysis["selection_reason"].strip():
+        analysis["relevant"] = False
+        analysis["score"] = min(analysis["score"], MIN_SCORE - 1)
     return analysis
 
 
@@ -586,12 +610,13 @@ def fetch_news():
     seen_links, seen_titles = get_existing_news()
     budget = GeminiBudget()
     stats = dict(attempted=0, analyzed=0, saved=0, duplicates=0,
-                 low_score=0, failed=0, body_based=0, title_based=0, rss_failed=0)
+                 low_score=0, failed=0, body_based=0, title_based=0, rss_failed=0,
+                 relevance_filtered=0, no_body_skipped=0)
     feeds = {}
     saved_counts = {category: 0 for category in KEYWORDS}
     stop_reason = ""
     for category, keyword in KEYWORDS.items():
-        queries = (keyword, *ECONOMY_MARKET_KEYWORDS) if category == "경제·경영" else (keyword,)
+        queries = (keyword, *EXTRA_QUERIES.get(category, ()))
         entry_lists = []
         for i, query in enumerate(queries, 1):
             try:
@@ -643,14 +668,25 @@ def fetch_news():
                     else:
                         original = rss_link
                     print(f"분석 방식: {'본문 기반' if body else '제목 기반'}")
+                    # 실전 활용은 기사 본문에 검증 가능한 방법이 있어야 의미가 있음.
+                    # 본문 추출 실패 시 AI를 호출하지 않아 무료 호출 한도를 절약합니다.
+                    if category == "AI 실전 활용" and not body:
+                        stats["no_body_skipped"] += 1
+                        print("실전 활용 본문 미확인: 분석·저장 생략")
+                        break
                     analysis = analyze_news(title, category, body, budget)
                     stats["analyzed"] += 1
                     stats["body_based" if body else "title_based"] += 1
                     score = analysis["score"]
                     print(f"AI 중요도: {score}점")
-                    if score < MIN_SCORE:
+                    threshold = MIN_SCORE if body else MIN_TITLE_SCORE
+                    if not analysis["relevant"] or score < threshold:
                         stats["low_score"] += 1
-                        print("중요도 기준 미달")
+                        if not analysis["relevant"]:
+                            stats["relevance_filtered"] += 1
+                            print("관련성 미달: 제외")
+                        else:
+                            print(f"중요도 기준 미달 ({threshold}점)")
                     else:
                         add_to_notion(title, original, category, analysis, body)
                         stats["saved"] += 1
@@ -669,12 +705,13 @@ def fetch_news():
             else:
                 del feeds[category]
 
-    print("\n===== AI NEWSROOM 4.2.1 수집 결과 =====")
+    print("\n===== AI NEWSROOM 4.3 수집 결과 =====")
     for key, label in (
         ("attempted", "후보 처리"), ("analyzed", "AI 분석 성공"),
         ("body_based", "본문 기반 분석"), ("title_based", "제목 기반 분석"),
         ("saved", "Notion 신규 저장"), ("duplicates", "중복 제외"),
-        ("low_score", "중요도 미달"), ("failed", "기사 처리 실패"),
+        ("low_score", "선별 기준 미달"), ("relevance_filtered", "그중 관련성 미달"),
+        ("no_body_skipped", "실전 활용 본문 미확인 제외"), ("failed", "기사 처리 실패"),
         ("rss_failed", "RSS 수집 실패")
     ):
         print(f"{label}: {stats[key]}개")
@@ -766,12 +803,12 @@ def display_category(value):
     for base, decorated in CATEGORY_ICONS.items():
         if normalize_name(base) == normalize_name(value):
             return decorated
-    return "기타"
+    return None
 
 
 # 개인 브리핑 페이지 전용. 기사 DB와 공개 JSON에는 개인 항목을 추가하지 않습니다.
 BRIEFING_SECTIONS = (
-    ("🎯 영업기획 인사이트", ("제약·바이오", "영업기획")),
+    ("🎯 영업기획 인사이트", ("제약·바이오",)),
     ("📈 경제 체크포인트", ("경제·경영",)),
     ("🤖 오늘 배울 AI 활용법", ("AI 신기술", "AI 실전 활용")),
 )
@@ -859,9 +896,10 @@ def choose_brief_article(records, categories):
         a for a in records
         if normalize_name(a["category"]) in allowed and a["score"] >= MIN_SCORE
     ]
-    # 오늘 기사 우선, 비어 있으면 가장 최근 수집일의 최고 중요도 기사.
+    # 최신 수집일 우선. 같은 날이면 본문 기반 80점 이상을 우선.
     return max(candidates, key=lambda a: (
-        a["date"], a["score"], a["analysis_mode"] == "본문 기반"
+        a["date"], a["analysis_mode"] == "본문 기반" and a["score"] >= 80,
+        a["score"], a["analysis_mode"] == "본문 기반"
     ), default=None)
 
 
@@ -879,13 +917,39 @@ def private_source(article, today):
     return parts
 
 
+# 좋은 관련 기사가 없는 날 사용할 독립적인 20분 실습. 실제 회사 정보 불필요.
+PRACTICE_ROTATION = (
+    ("AI로 매출 차이 설명하기", "가상 실적: A 목표 100/실적 92, B 목표 120/실적 138, C 목표 80/실적 72. ChatGPT에서 달성률과 편차를 계산하고, 수치와 해석을 분리한 보고서 초안을 생성. 계산기로 달성률 92%, 115%, 90%를 대조. 완료: 3행 표 + 핵심 원인 확인 질문 3개."),
+    ("엑셀 수식 검증", "엑셀에 가상 제품명·목표·실적 6행을 입력. AI에 IFERROR와 SUMIFS를 사용해 제품별 합계 및 목표 달성률 수식을 요청하고 적용. 목표가 0인 행도 넣어 오류 확인. 완료: 검증된 수식 2개와 입력/출력 예시."),
+    ("보고서 프롬프트 설계", "가상 데이터로 A지역 90→105, B지역 120→112, C지역 75→81을 입력. ChatGPT에 '사실/해석/추가 확인사항' 형식으로 주간 보고서 초안을 요청. 숫자를 직접 대조한 뒤 더 좋은 프롬프트를 저장. 완료: 검증된 프롬프트와 5줄 보고."),
+    ("CSV 데이터 품질 점검", "가상 CSV 8행을 만들고 빈 지역, 중복 주문번호, 음수 수량을 각각 하나씩 넣기. AI에 Python 또는 엑셀로 오류를 찾는 코드를 요청. 가상 데이터에서 테스트. 완료: 오류 목록과 정정 기준표."),
+    ("매출 예측 기준 만들기", "가상 월 매출 100, 120, 110, 130, 125, 135 사용. 최근 3개월 평균과 직전 월 기준을 비교할 수식/코드를 AI에 요청. 계산 결과의 오차를 비교. 완료: 두 기준의 계산표와 어떤 상황에 쓸지 한 문장."),
+    ("업무 자동화 흐름 설계", "가상 매주 반복하는 실적 파일 수신→집계→보고 업무를 5단계로 적기. AI에 입력/처리/검증/출력 자동화 흐름을 요청. 사람이 확인할 지점과 오류 시 예외를 표시. 완료: 단계별 흐름도와 검증 체크리스트."),
+    ("AI 답변 교차 검증", "가상 매출 10건으로 AI에게 합계·평균·최댓값과 근거를 요청. 엑셀에서 같은 값을 계산해 비교하고 잘못된 부분의 재요청 프롬프트 작성. 완료: 비교표와 수정 프롬프트."),
+    ("Power Query 기초", "가상 월별 매출 CSV 두 개(각 5행)를 준비. 이름이 같은 열과 다른 날짜 형식을 넣어 AI에 가져오기·형식 통일·추가 단계를 질문. 엑셀 Power Query로 따라 하기. 완료: 통합 10행 표, 두 원본 합계와 일치 여부."),
+    ("제약시장 기사 검토 틀", "가상의 제품 출시 공지를 3줄 작성. AI에 기사 사실/영업기획 영향 가설/확인해야 할 추가 자료를 분리하도록 요청. 실제 데이터가 없는 가설은 표시. 완료: 3열 검토표와 다음 확인 질문 3개."),
+    ("회의 액션 추출", "가상의 회의 메모 6줄(기한 미정 1개, 담당자 미정 1개)을 작성. AI에게 담당·기한·할 일·상태로 변환하되 모르는 항목은 미정으로 표시하도록 요청. 완료: 4열 액션표와 미정 항목 체크."),
+    ("API 응답 읽기", "가상 JSON에 제품 A/B, 매출, 날짜 2건을 입력. ChatGPT에게 Python json 모듈로 값을 읽고 합계 내는 최소 코드를 요청. 가상 데이터로 직접 실행하고 결과 확인. 완료: 동작하는 코드와 예상값/실측값."),
+    ("업무 문서 비교", "가상 보고서 버전 A와 B 각각 5문장 작성. 핵심 숫자 하나와 조건 하나만 변경. AI에게 변경 전후·영향·확인 필요한 항목을 표로 비교하도록 요청. 완료: 원문과 대조한 변경사항 표."),
+    ("데이터 시각화 선택", "가상의 3개 제품 6개월 매출을 표로 준비. AI에게 추세/제품 비교/구성비에 알맞은 차트와 이유를 요청. 엑셀에서 두 종류를 만들고 잘못된 축이 없는지 점검. 완료: 차트 2개와 선택 이유."),
+    ("재사용 가능한 업무 템플릿", "가상 주간 영업보고 양식의 필드를 목표·실적·달성률·이슈·조치로 정하기. AI와 빈 템플릿을 만들고 가상 제품 3개를 채워 검증. 완료: 실제 데이터 없이 재사용 가능한 템플릿 파일."),
+)
+
+
+def fallback_practice(today):
+    # 날짜에 따라 14개 기본 실습을 회전. 동일 날짜 재실행은 같은 과제.
+    day_index = datetime.fromisoformat(today).date().toordinal() % len(PRACTICE_ROTATION)
+    title, task = PRACTICE_ROTATION[day_index]
+    return brief_rich("\n기본 실습 · 기사 기반 아님\n" + title + "\n", bold=True) + brief_rich(task)
+
+
 def private_briefing_blocks(records, details, today, partial):
     now = datetime.now(KST).strftime("%Y-%m-%d %H:%M KST")
     count = sum(a["date"] == today for a in records)
     status = (
         f"\n{today} · 생성/갱신 {now}\n"
         f"오늘 수집·저장된 기사 {count}건 기준. 오늘 뉴스가 없는 분야는 최근 7일 참고 기사로 표시합니다. "
-        "기사별 기존 AI 분석을 선별했으며 새로운 사실을 생성하지 않습니다."
+        "뉴스는 기존 AI 분석에서 선별합니다. 실습은 오늘의 적합한 기사 또는 기본 실습으로 제공합니다."
     )
     if partial:
         status += "\n이번 뉴스 수집이 완전히 완료되지 않았습니다. 기존 저장 뉴스도 포함합니다."
@@ -904,25 +968,25 @@ def private_briefing_blocks(records, details, today, partial):
                 content += brief_rich("\n적용 아이디어: ", bold=True) + brief_rich(idea)
         result.append(brief_block(label, content))
 
-    # 기존 실습 과제 중 AI 활용·업무·자기계발 관련성이 높은 과제 하나만.
-    practice_categories = ("AI 실전 활용", "영업기획", "AI 신기술", "자기계발", "제약·바이오")
+    # 오늘의 고품질 본문 기반 AI 기사에서만 실습 선택. 어제 과제를 반복 추천하지 않음.
     eligible = [
-        a for a in records if brief_detail(details.get(id(a), {}).get("practice"))
+        a for a in records
+        if a["date"] == today and a["analysis_mode"] == "본문 기반"
+        and a["score"] >= MIN_PRACTICE_SCORE
+        and brief_detail(details.get(id(a), {}).get("practice"))
     ]
-    article = choose_brief_article(eligible, practice_categories)
+    article = choose_brief_article(eligible, ("AI 실전 활용",))
+    if not article:
+        article = choose_brief_article(eligible, ("AI 신기술",))
     if article:
-        timing = "오늘 수집" if article["date"] == today else f"최근 참고 · {article['date']} 수집"
         task = brief_detail(details[id(article)]["practice"])
-        content = brief_rich(f"\n{timing} · 관련 기사: {article['title']}\n")
+        content = brief_rich(f"\n오늘 수집 · 관련 기사: {article['title']}\n")
         content += brief_rich(task)
         if canonical_url(article["url"]) and len(article["url"]) <= 1900:
             content += brief_rich("\n관련 기사 원문", link=article["url"])
-        content += brief_rich("\n가상 데이터만 사용하세요. 실제 회사·고객 정보는 입력하지 마세요.")
     else:
-        content = brief_rich(
-            "\n최근 7일 내 저장된 관련 실습 과제가 없습니다. "
-            "새로운 과제를 임의로 만들지 않았습니다."
-        )
+        content = fallback_practice(today)
+    content += brief_rich("\n가상 데이터만 사용하세요. 실제 회사·고객 정보는 입력하지 마세요.")
     result.append(brief_block(PRACTICE_LABEL, content))
     return result
 
@@ -1061,7 +1125,9 @@ def build_briefing(stats, stop_reason):
         collected = (date_value.get("start") or "")[:10]
         if not start.isoformat() <= collected <= today.isoformat():
             continue
-        category = (prop(page, "카테고리").get("select") or {}).get("name", "")
+        category = display_category((prop(page, "카테고리").get("select") or {}).get("name", ""))
+        if not category:
+            continue
         mode = (prop(page, "분석 방식").get("select") or {}).get("name", "")
         if normalize_name(mode) == normalize_name("본문 기반"):
             mode = "본문 기반"
@@ -1069,10 +1135,16 @@ def build_briefing(stats, stop_reason):
             mode = "제목 기반"
         else:
             mode = "분석 방식 미확인"
+        if mode not in ("본문 기반", "제목 기반"):
+            continue
+        if mode == "제목 기반":
+            if category == CATEGORY_ICONS["AI 실전 활용"] or score < MIN_TITLE_SCORE:
+                continue
+            score = min(score, 79)
         record = {
             "title": title,
             "url": url,
-            "category": display_category(category),
+            "category": category,
             "date": collected,
             "score": score,
             "summary": summary,
@@ -1108,8 +1180,8 @@ def build_briefing(stats, stop_reason):
             f"{key} {count}건" for key, count in sorted(category_counts.items(), key=lambda x: -x[1])
         )
     else:
-        overview = "오늘 저장된 분석 뉴스가 없습니다. 수집 로그 또는 API 한도를 확인하세요."
-    if stats.get("rss_failed") == len(KEYWORDS) + len(ECONOMY_MARKET_KEYWORDS):
+        overview = "오늘 선별 기준을 통과한 저장 뉴스가 없습니다. 최근 뉴스와 수집 결과를 확인하세요."
+    if stats.get("rss_failed") == RSS_QUERY_COUNT:
         overview += " 모든 Google 뉴스 RSS 요청에 실패해 신규 수집 없이 기존 저장 뉴스를 표시합니다."
     elif stats.get("rss_failed"):
         overview += " 일부 뉴스 RSS 요청이 실패했습니다."
@@ -1118,7 +1190,7 @@ def build_briefing(stats, stop_reason):
     # 공개용 후보 데이터에는 본문 원문, API 키, 개인 업무 메모, 스크랩,
     # Notion 페이지 ID를 포함하지 않는다. 실제 공개/배포는 아직 수행하지 않음.
     data = {
-        "version": "4.2.1",
+        "version": "4.3",
         "updated_at": datetime.now(KST).isoformat(timespec="seconds"),
         "date": today.isoformat(),
         "overview": overview,
@@ -1126,7 +1198,8 @@ def build_briefing(stats, stop_reason):
         "top5": top,
         "articles": unique_records,
         "category_counts": category_counts,
-        "run": {**stats, "partial": bool(stop_reason or stats["failed"] or stats["rss_failed"])},
+        "run": {**stats, "rss_unavailable": stats["rss_failed"] == RSS_QUERY_COUNT,
+                "partial": bool(stop_reason or stats["failed"] or stats["rss_failed"])},
     }
     # 파일을 완전히 쓴 후 교체(부분 다운로드 방지)
     tmp = NEWSROOM_FILE.with_suffix(".json.tmp")
@@ -1176,7 +1249,7 @@ def build_briefing(stats, stop_reason):
 # 9. 메인 실행
 # ====================================================
 def main():
-    print("===== AI NEWSROOM 4.2.1 시작 =====", flush=True)
+    print("===== AI NEWSROOM 4.3 시작 =====", flush=True)
     print(f"KST: {datetime.now(KST).isoformat(timespec='seconds')}")
     print(f"Gemini: {MODEL} / 요청 상한: {MAX_API_CALLS} / 최소 {MIN_SCORE}점")
     if not all([NOTION_TOKEN, DATABASE_ID, GEMINI_API_KEY]):
@@ -1184,14 +1257,14 @@ def main():
     validate_notion_database()
     stats, stopped = fetch_news()
 
-    if stats["rss_failed"] == len(KEYWORDS) + len(ECONOMY_MARKET_KEYWORDS):
+    if stats["rss_failed"] == RSS_QUERY_COUNT:
         # Google RSS 전체 장애라면 Gemini를 추가 호출하거나 오래된 뉴스를 정리하지 않습니다.
         # Notion에 이미 저장된 뉴스로 공개 JSON 및 개인 브리핑을 준비하고 시장 지표 단계로 진행.
         # Notion 연결/조회 자체가 실패하면 예외를 그대로 올려 사이트가 빈 데이터로 덮이지 않게 합니다.
         print("::warning::모든 Google 뉴스 RSS 수집 실패. 신규 기사 없이 기존 저장 뉴스로 사이트를 준비합니다.", flush=True)
         build_briefing(stats, stopped)
         print("RSS 전체 실패: 뉴스 자동 정리 건너뜀. 시장 지표 준비 및 배포 단계로 진행합니다.", flush=True)
-        print("===== AI NEWSROOM 4.2.1 실행 종료 (RSS 장애, 기존 데이터 유지) =====", flush=True)
+        print("===== AI NEWSROOM 4.3 실행 종료 (RSS 장애, 기존 데이터 유지) =====", flush=True)
         return
     if stats["failed"] and stats["analyzed"] == 0 and not stopped:
         raise RuntimeError("뉴스 분석 전체 실패")
@@ -1207,7 +1280,7 @@ def main():
         print("::warning::일부 뉴스 처리 실패. 정상 저장된 뉴스는 유지합니다.")
     if stopped:
         print("::warning::API 요청 제한으로 수집을 중단했습니다.")
-    print("===== AI NEWSROOM 4.2.1 실행 종료 =====", flush=True)
+    print("===== AI NEWSROOM 4.3 실행 종료 =====", flush=True)
 
 
 if __name__ == "__main__":
