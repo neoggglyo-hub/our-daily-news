@@ -1,4 +1,4 @@
-"""OUR DAILY NEWS / AI Newsroom 4.2
+"""OUR DAILY NEWS / AI Newsroom 4.2.1
 기존 뉴스 수집 및 공개 사이트, 선택적 개인 Notion 브리핑 연동.
 자동 삭제는 테스트 모드가 기본이며, 공개용 JSON은 로컬에만 생성됩니다.
 """
@@ -628,7 +628,7 @@ def fetch_news():
             else:
                 del feeds[category]
 
-    print("\n===== AI NEWSROOM 4.2 수집 결과 =====")
+    print("\n===== AI NEWSROOM 4.2.1 수집 결과 =====")
     for key, label in (
         ("attempted", "후보 처리"), ("analyzed", "AI 분석 성공"),
         ("body_based", "본문 기반 분석"), ("title_based", "제목 기반 분석"),
@@ -886,6 +886,38 @@ def private_briefing_blocks(records, details, today, partial):
     return result
 
 
+LATEST_PREVIEW_LABEL = "최신 5분 브리핑 · 자동 갱신"
+
+
+def update_parent_preview(parent_id, parent_blocks, page_id, title, generated, practice_completed=False):
+    """상위 개인 페이지의 전용 콜아웃 하나만 업데이트. 메모 및 날짜별 페이지는 유지."""
+    matches = [b for b in parent_blocks
+               if b.get("type") == "callout" and block_label(b) == LATEST_PREVIEW_LABEL]
+    if len(matches) > 1:
+        print("::warning::상위 브리핑 미리보기 중복: 해당 블록을 직접 확인하세요.")
+        return
+    page_url = "https://www.notion.so/" + str(page_id).replace("-", "")
+    rich = brief_rich(LATEST_PREVIEW_LABEL, bold=True)
+    rich += brief_rich("\n" + title + " ↗", bold=True, link=page_url)
+    for block in generated:
+        label = block_label(block)
+        rich += brief_rich("\n\n")
+        if label == PRACTICE_LABEL and practice_completed:
+            rich += brief_rich(PRACTICE_LABEL, bold=True)
+            rich += brief_rich("\n오늘 실습 완료 ✓ · 기존 과제와 메모는 날짜별 페이지에서 확인하세요.")
+        else:
+            rich += block["paragraph"]["rich_text"]
+    rich += brief_rich("\n\n실습 완료 체크 및 기록 열기 ↗", bold=True, link=page_url)
+    callout = {"rich_text": rich, "icon": {"type": "emoji", "emoji": "☀️"}, "color": "default"}
+    if matches:
+        notion_request("PATCH", f"/blocks/{matches[0]['id']}", {"callout": callout})
+    else:
+        notion_request("PATCH", f"/blocks/{parent_id}/children", {
+            "children": [{"object": "block", "type": "callout", "callout": callout}]
+        })
+    print("개인 브리핑: 상위 페이지에 최신 브리핑 미리보기 갱신")
+
+
 def save_private_briefing(records, details, today, partial):
     if not BRIEFING_PAGE_LINK:
         print("개인 브리핑: NOTION_BRIEFING_PAGE_ID 미설정, 공개 뉴스는 정상 처리")
@@ -899,8 +931,9 @@ def save_private_briefing(records, details, today, partial):
         if parent.get("archived") or parent.get("in_trash"):
             raise ValueError("개인 브리핑 상위 페이지가 휴지통에 있습니다.")
         title = f"{today} | 오늘의 5분 브리핑"
+        parent_blocks = list(list_notion_blocks(parent_id))
         matches = [
-            b for b in list_notion_blocks(parent_id)
+            b for b in parent_blocks
             if b.get("type") == "child_page"
             and not (b.get("archived") or b.get("in_trash"))
             and b.get("child_page", {}).get("title") == title
@@ -909,7 +942,7 @@ def save_private_briefing(records, details, today, partial):
             raise ValueError("동일 날짜 브리핑 페이지 중복: 직접 확인 필요")
         generated = private_briefing_blocks(records, details, today, partial)
         if not matches:
-            notion_request("POST", "/pages", {
+            created = notion_request("POST", "/pages", {
                 "parent": {"page_id": parent_id},
                 "properties": {"title": {"type": "title", "title": brief_rich(title)}},
                 "icon": {"type": "emoji", "emoji": "☀️"},
@@ -921,6 +954,7 @@ def save_private_briefing(records, details, today, partial):
                 ]
             })
             print("개인 브리핑: 오늘 페이지 생성 완료")
+            update_parent_preview(parent_id, parent_blocks, created["id"], title, generated)
             return
         page_id = matches[0]["id"]
         existing = list(list_notion_blocks(page_id))
@@ -955,6 +989,7 @@ def save_private_briefing(records, details, today, partial):
         if to_append:
             notion_request("PATCH", f"/blocks/{page_id}/children", {"children": to_append})
         print("개인 브리핑: 오늘 페이지 갱신 완료 (직접 작성한 메모 유지)")
+        update_parent_preview(parent_id, parent_blocks, page_id, title, generated, practice_completed)
     except Exception as error:
         # 개인 내용, 링크, 토큰을 Actions 로그에 출력하지 않습니다.
         status = re.search(r"Notion (?:GET|POST|PATCH) 오류 (\d+)", str(error))
@@ -1038,7 +1073,7 @@ def build_briefing(stats, stop_reason):
     # 공개용 후보 데이터에는 본문 원문, API 키, 개인 업무 메모, 스크랩,
     # Notion 페이지 ID를 포함하지 않는다. 실제 공개/배포는 아직 수행하지 않음.
     data = {
-        "version": "4.2",
+        "version": "4.2.1",
         "updated_at": datetime.now(KST).isoformat(timespec="seconds"),
         "date": today.isoformat(),
         "overview": overview,
@@ -1096,7 +1131,7 @@ def build_briefing(stats, stop_reason):
 # 9. 메인 실행
 # ====================================================
 def main():
-    print("===== AI NEWSROOM 4.2 시작 =====", flush=True)
+    print("===== AI NEWSROOM 4.2.1 시작 =====", flush=True)
     print(f"KST: {datetime.now(KST).isoformat(timespec='seconds')}")
     print(f"Gemini: {MODEL} / 요청 상한: {MAX_API_CALLS} / 최소 {MIN_SCORE}점")
     if not all([NOTION_TOKEN, DATABASE_ID, GEMINI_API_KEY]):
@@ -1120,7 +1155,7 @@ def main():
         print("::warning::일부 뉴스 처리 실패. 정상 저장된 뉴스는 유지합니다.")
     if stopped:
         print("::warning::API 요청 제한으로 수집을 중단했습니다.")
-    print("===== AI NEWSROOM 4.2 실행 종료 =====", flush=True)
+    print("===== AI NEWSROOM 4.2.1 실행 종료 =====", flush=True)
 
 
 if __name__ == "__main__":
