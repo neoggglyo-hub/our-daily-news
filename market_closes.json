@@ -1,0 +1,36 @@
+{
+  "kospi": {
+    "date": "2026-12-24",
+    "close": 5246.43,
+    "previous_date": "2026-12-23",
+    "previous_close": 5223.44,
+    "source": "연합뉴스 · 장마감 보도",
+    "source_url": "https://www.yna.co.kr/view/AKR20261224123200008"
+  },
+  "nasdaq": {
+    "date": "2026-12-24",
+    "close": 25187.15,
+    "previous_date": "2026-12-23",
+    "previous_close": 25028.96,
+    "source": "AP · 장마감 보도",
+    "source_url": "https://apnews.com/article/dcbd87ad2f33878336d558458af1d023"
+  },
+  "sp500": {
+    "date": "2026-12-24",
+    "close": 7430.93,
+    "previous_date": "2026-12-23",
+    "previous_close": 7378.44,
+    "source": "AP · 장마감 보도",
+    "source_url": "https://apnews.com/article/dcbd87ad2f33878336d558458af1d023"
+  },
+  "gold": {
+    "date": "2026-12-24",
+    "close": 10495,
+    "previous_date": "2026-12-23",
+    "previous_close": 10360,
+    "source": "한국경제 · 0072R0 종가",
+    "source_url": "https://markets.hankyung.com/stock/0072R0/chart"
+  }
+}
+
+
