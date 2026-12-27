@@ -814,7 +814,6 @@ BRIEFING_SECTIONS = (
 )
 BRIEFING_STATUS_LABEL = "☀️ 자동 생성 브리핑"
 PRACTICE_LABEL = "💻 오늘의 20분 실습"
-PRACTICE_CHECK_LABEL = "오늘의 실습 완료"
 
 
 def briefing_parent_id(value):
@@ -994,33 +993,44 @@ def private_briefing_blocks(records, details, today, partial):
 LATEST_PREVIEW_LABEL = "최신 5분 브리핑 · 자동 갱신"
 
 
-def update_parent_preview(parent_id, parent_blocks, page_id, title, generated, practice_completed=False):
-    """상위 개인 페이지의 전용 콜아웃 하나만 업데이트. 메모 및 날짜별 페이지는 유지."""
-    matches = [b for b in parent_blocks
-               if b.get("type") == "callout" and block_label(b) == LATEST_PREVIEW_LABEL]
+def update_parent_preview(parent_id, parent_blocks, title, generated):
+    """Daily Briefing 페이지의 자동 갱신 콜아웃 한 개만 갱신합니다.
+
+    날짜별 하위 페이지를 만들거나 삭제하지 않습니다.
+    기존 하위 페이지, 직접 작성한 메모 등은 그대로 보존합니다.
+    """
+    matches = [
+        b for b in parent_blocks
+        if b.get("type") == "callout"
+        and not (b.get("archived") or b.get("in_trash"))
+        and block_label(b) == LATEST_PREVIEW_LABEL
+    ]
     if len(matches) > 1:
         print("::warning::상위 브리핑 미리보기 중복: 해당 블록을 직접 확인하세요.")
         return
-    page_url = "https://www.notion.so/" + str(page_id).replace("-", "")
+
     rich = brief_rich(LATEST_PREVIEW_LABEL, bold=True)
-    rich += brief_rich("\n" + title + " ↗", bold=True, link=page_url)
+    # 날짜 제목은 일반 텍스트. 날짜별 페이지로 연결하지 않습니다.
+    rich += brief_rich("\n" + title, bold=True)
     for block in generated:
-        label = block_label(block)
         rich += brief_rich("\n\n")
-        if label == PRACTICE_LABEL and practice_completed:
-            rich += brief_rich(PRACTICE_LABEL, bold=True)
-            rich += brief_rich("\n오늘 실습 완료 ✓ · 기존 과제와 메모는 날짜별 페이지에서 확인하세요.")
-        else:
-            rich += block["paragraph"]["rich_text"]
-    rich += brief_rich("\n\n실습 완료 체크 및 기록 열기 ↗", bold=True, link=page_url)
-    callout = {"rich_text": rich, "icon": {"type": "emoji", "emoji": "☀️"}, "color": "default"}
+        rich += block["paragraph"]["rich_text"]
+
+    # Notion의 rich_text 배열 제한을 넘으면 기존 브리핑을 유지합니다.
+    if len(rich) > 100:
+        raise ValueError("브리핑 rich_text 항목 수 초과")
+    callout = {
+        "rich_text": rich,
+        "icon": {"type": "emoji", "emoji": "☀️"},
+        "color": "default",
+    }
     if matches:
         notion_request("PATCH", f"/blocks/{matches[0]['id']}", {"callout": callout})
     else:
         notion_request("PATCH", f"/blocks/{parent_id}/children", {
             "children": [{"object": "block", "type": "callout", "callout": callout}]
         })
-    print("개인 브리핑: 상위 페이지에 최신 브리핑 미리보기 갱신")
+    print("개인 브리핑: 오늘의 브리핑만 갱신 완료 (하위 페이지 생성 없음)")
 
 
 def save_private_briefing(records, details, today, partial):
@@ -1031,76 +1041,23 @@ def save_private_briefing(records, details, today, partial):
         parent_id = briefing_parent_id(BRIEFING_PAGE_LINK)
         if parent_id == str(DATABASE_ID or "").replace("-", "").lower():
             raise ValueError("별도 일반 페이지를 사용해야 합니다.")
-        # 일반 페이지인지 확인하고 해당 페이지에 연결 권한이 있는지 확인.
         parent = notion_request("GET", f"/pages/{parent_id}")
         if parent.get("archived") or parent.get("in_trash"):
             raise ValueError("개인 브리핑 상위 페이지가 휴지통에 있습니다.")
+
         title = f"{today} | 오늘의 5분 브리핑"
         parent_blocks = list(list_notion_blocks(parent_id))
-        matches = [
-            b for b in parent_blocks
-            if b.get("type") == "child_page"
-            and not (b.get("archived") or b.get("in_trash"))
-            and b.get("child_page", {}).get("title") == title
-        ]
-        if len(matches) > 1:
-            raise ValueError("동일 날짜 브리핑 페이지 중복: 직접 확인 필요")
         generated = private_briefing_blocks(records, details, today, partial)
-        if not matches:
-            created = notion_request("POST", "/pages", {
-                "parent": {"page_id": parent_id},
-                "properties": {"title": {"type": "title", "title": brief_rich(title)}},
-                "icon": {"type": "emoji", "emoji": "☀️"},
-                "children": [*generated,
-                    {"object": "block", "type": "to_do", "to_do": {
-                        "rich_text": brief_rich(PRACTICE_CHECK_LABEL), "checked": False}},
-                    {"object": "block", "type": "heading_2", "heading_2": {
-                        "rich_text": brief_rich("📝 나의 실습 기록 / 메모")}},
-                ]
-            })
-            print("개인 브리핑: 오늘 페이지 생성 완료")
-            update_parent_preview(parent_id, parent_blocks, created["id"], title, generated)
-            return
-        page_id = matches[0]["id"]
-        existing = list(list_notion_blocks(page_id))
-        # 사용자가 완료 체크한 실습은 재실행으로 변경되지 않도록 보호.
-        practice_completed = any(
-            b.get("type") == "to_do" and block_label(b) == PRACTICE_CHECK_LABEL
-            and b.get("to_do", {}).get("checked") is True
-            for b in existing
-        )
-        matches_by_label = {}
-        for generated_block in generated:
-            label = block_label(generated_block)
-            same = [
-                b for b in existing
-                if b.get("type") == "paragraph" and block_label(b) == label
-            ]
-            if len(same) > 1:
-                raise ValueError("자동 생성 블록 중복: 직접 확인 필요")
-            matches_by_label[label] = same
-        to_append = []
-        for generated_block in generated:
-            label = block_label(generated_block)
-            same = matches_by_label[label]
-            if label == PRACTICE_LABEL and practice_completed:
-                continue
-            if same:
-                notion_request("PATCH", f"/blocks/{same[0]['id']}", {
-                    "paragraph": generated_block["paragraph"]
-                })
-            else:
-                to_append.append(generated_block)
-        if to_append:
-            notion_request("PATCH", f"/blocks/{page_id}/children", {"children": to_append})
-        print("개인 브리핑: 오늘 페이지 갱신 완료 (직접 작성한 메모 유지)")
-        update_parent_preview(parent_id, parent_blocks, page_id, title, generated, practice_completed)
+
+        # 상위 페이지의 기존 자동 브리핑만 교체합니다.
+        # 이전 날짜의 하위 페이지나 직접 작성한 실습 기록은 수정/삭제하지 않습니다.
+        update_parent_preview(parent_id, parent_blocks, title, generated)
     except Exception as error:
         # 개인 내용, 링크, 토큰을 Actions 로그에 출력하지 않습니다.
         status = re.search(r"Notion (?:GET|POST|PATCH) 오류 (\d+)", str(error))
         hint = " (Notion HTTP " + status.group(1) + ")" if status else ""
         print("::warning::개인 브리핑 저장 실패" + hint +
-              ". NOTION_BRIEFING_PAGE_ID, 페이지 연결 권한, 중복 페이지를 확인하세요. 공개 뉴스는 계속 처리합니다.")
+              ". NOTION_BRIEFING_PAGE_ID, 페이지 연결 권한, 중복 블록을 확인하세요. 공개 뉴스는 계속 처리합니다.")
 
 
 def build_briefing(stats, stop_reason):
