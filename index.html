@@ -135,6 +135,46 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
 @media(max-width:900px){.market-layout{grid-template-columns:minmax(0,1fr);gap:14px}.market-layout .market-grid{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}}
 @media(max-width:560px){.market-layout .market-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.market-layout .market-value{font-size:21px}.market-layout{gap:10px}.market-widget-wrap{padding:7px 9px}}
 @media(max-width:330px){.market-layout .market-grid{grid-template-columns:1fr}}
+[hidden]{display:none!important}
+.site-nav{display:flex;gap:8px;padding-top:0;padding-bottom:10px;overflow-x:auto;scrollbar-width:none}
+.site-nav a{display:flex;align-items:center;justify-content:center;gap:7px;padding:10px 18px;border-radius:10px;color:var(--muted);font-weight:750;white-space:nowrap;font-size:14px}
+.site-nav a:hover{background:var(--soft);text-decoration:none;color:var(--text)}
+.site-nav a[aria-current="page"]{background:var(--green-soft);color:var(--green2)}
+.calendar-section{margin:26px 0 34px}
+.calendar-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+.calendar-head h2{font-size:20px;margin:0}
+.calendar-head a,.calendar-control{border:1px solid var(--line);background:var(--surface);color:var(--green2);font-weight:700;padding:8px 12px;border-radius:9px;font-size:13px;white-space:nowrap}
+.calendar-head a:hover,.calendar-control:hover{background:var(--green-soft);text-decoration:none}
+.calendar-box{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:var(--shadow)}
+.cal-summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.cal-event{display:flex;flex-direction:column;gap:6px;min-width:0;padding:13px;border:1px solid var(--line);border-radius:10px;background:var(--bg);text-decoration:none!important}
+.cal-event:hover{border-color:var(--green);background:var(--green-soft)}
+.cal-event strong{font-size:15px;overflow-wrap:anywhere}
+.cal-event.done strong{text-decoration:line-through;color:var(--muted)}
+.cal-event-top{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between}
+.cal-tag{color:var(--green2);background:var(--green-soft);border-radius:5px;padding:3px 7px;font-size:11px;font-weight:750;overflow-wrap:anywhere}
+.cal-date,.cal-note,.cal-status{font-size:12px;color:var(--muted)}
+.cal-note{margin:10px 0 0;line-height:1.6}
+.cal-month-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:16px}
+.cal-month-head h3{margin:0;font-size:19px}
+.cal-controls{display:flex;gap:6px;align-items:center}
+.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-left:1px solid var(--line);border-top:1px solid var(--line);border-radius:10px;overflow:hidden}
+.cal-weekday{padding:9px;text-align:center;background:var(--soft);border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);font-weight:bold}
+.cal-cell{min-height:104px;min-width:0;padding:5px;border:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);border-radius:0;background:var(--surface);display:flex;flex-direction:column;gap:4px;align-items:stretch;text-align:left}
+.cal-cell:hover,.cal-cell.selected{background:var(--green-soft)}
+.cal-cell.outside{color:var(--muted);opacity:.67}
+.cal-daynum{border:0;background:transparent;padding:0;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;font-size:12px;font-weight:bold}
+.cal-cell.today .cal-daynum{background:var(--green2);color:var(--bg);border-radius:50%}
+.cal-mini{background:var(--green-soft);color:var(--green2);font-size:11px;padding:4px 5px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-mini:hover{text-decoration:underline;filter:brightness(1.15)}
+.cal-mini.done{text-decoration:line-through;opacity:.75}
+.cal-more{font-size:10px;color:var(--muted);padding:2px 3px;align-self:flex-start}
+.cal-list-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:20px 0 10px}
+.cal-list-head h3{margin:0;font-size:16px}
+.cal-message{color:var(--muted);padding:14px 0;font-size:14px}
+#newsSection{scroll-margin-top:135px}
+#newsView,#marketSection,#calendarSection{scroll-margin-top:135px}
+@media(max-width:600px){.site-nav{gap:4px;padding-bottom:8px}.site-nav a{flex:1;padding:9px 5px;font-size:12px;gap:4px}.calendar-section{margin:20px 0 26px}.calendar-box{padding:10px}.cal-month-head h3{font-size:16px}.calendar-control{padding:7px 9px}.cal-cell{min-height:62px;padding:2px;gap:2px}.cal-daynum{width:19px;height:19px;font-size:11px}.cal-mini{font-size:9px;padding:2px}.cal-weekday{padding:6px 2px;font-size:11px}.cal-summary-grid{grid-template-columns:1fr}.calendar-head h2{font-size:18px}}
 </style>
 </head>
 <body>
@@ -147,11 +187,17 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
     <button id="themeButton" type="button" class="icon-button" title="화면 테마 변경" aria-label="다크 모드 켜기"><span id="themeIcon" aria-hidden="true">🌙</span></button>
   </div>
 </div>
+<nav class="wrap site-nav" aria-label="화면 메뉴">
+  <a href="#summary" aria-current="page">🏠 요약</a>
+  <a href="#markets">📈 시장지표</a>
+  <a href="#news">📰 뉴스</a>
+  <a href="#calendar">🗓️ 일정표</a>
+</nav>
 </header>
 <main class="wrap">
 
 
-<section class="market-section" aria-label="주요 시장 지표">
+<section id="marketSection" class="market-section" aria-label="주요 시장 지표">
   <div class="market-heading"><h2>📈 주요 시장 지표</h2><p class="market-caption">최근 확인된 종가 · 직전 거래일 대비</p></div>
   <div class="market-layout">
     <div class="market-domestic">
@@ -170,6 +216,23 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
   </div>
   <p id="marketNote" class="market-note">거래일별 마감 데이터를 확인하고 있습니다.</p>
 </section>
+<section id="calendarSection" class="calendar-section" aria-labelledby="calendarTitle">
+  <div class="calendar-head"><h2 id="calendarTitle">🗓️ 우리의 일정표</h2><a id="calendarMore" href="#calendar">전체 일정 보기 →</a></div>
+  <div class="calendar-box">
+    <div id="calendarSummary">
+      <div class="cal-list-head" style="margin-top:0"><h3>다가오는 7일</h3><span id="calSummaryCount" class="cal-status"></span></div>
+      <div id="calendarUpcoming" class="cal-summary-grid" aria-live="polite"><p class="cal-message">일정을 불러오는 중입니다.</p></div>
+    </div>
+    <div id="calendarFull" hidden>
+      <div class="cal-month-head"><h3 id="calMonthLabel"></h3><div class="cal-controls"><button class="calendar-control" id="calPrev" type="button" aria-label="이전 달">‹</button><button class="calendar-control" id="calToday" type="button">오늘</button><button class="calendar-control" id="calNext" type="button" aria-label="다음 달">›</button></div></div>
+      <div class="cal-grid" id="calGrid" aria-label="월간 일정표"></div>
+      <div class="cal-list-head"><h3 id="calListTitle">이번 달 일정</h3><button class="calendar-control" id="calAll" type="button" hidden>한 달 전체</button></div>
+      <div id="calList" class="cal-summary-grid" aria-live="polite"></div>
+    </div>
+    <p id="calNote" class="cal-note">일정을 클릭하면 Notion 원본이 열립니다.</p>
+  </div>
+</section>
+<div id="newsView">
 <section class="welcome">
   <div><p class="eyebrow" id="editionDate">오늘의 뉴스</p><h1>오늘, 우리에게 필요한 뉴스</h1><p>일상과 업무에 도움이 되는 소식을 한곳에서 만나보세요.</p></div>
   <div class="fresh" id="fresh" role="status"><span class="dot"></span><span id="freshText">뉴스 불러오는 중…</span></div>
@@ -221,8 +284,9 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
     <section class="panel panel-tip"><h2>🔖 스크랩과 읽음 기록</h2><p>기사의 별 버튼으로 스크랩하고 읽음 버튼으로 읽기 여부를 바꿀 수 있어요. 원문을 열면 읽음으로 기록해요. 기록은 현재 브라우저에만 저장됩니다.</p></section>
   </aside>
 </div>
+</div>
 </main>
-<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 4.4</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
+<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 5.0</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
 <div id="toast" class="toast" role="status" hidden></div>
 <noscript><div class="wrap notice">뉴스를 읽으려면 브라우저의 JavaScript를 활성화해 주세요.</div></noscript>
 <script>
@@ -571,12 +635,116 @@ async function load(){
  }catch(error){state.error=true;state.ready=true;showNotice("뉴스 데이터 파일을 불러오지 못했습니다. GitHub Actions 배포가 완료됐는지 확인해 주세요.",true);$id("freshText").textContent="데이터 연결 실패";$id("fresh").classList.add("stale")}
  renderSummary();renderDailyBriefing();renderCategories();renderFeed();
 }
-$id("savedButton").onclick=()=>{state.savedOnly=!state.savedOnly;state.category="all";$id("searchInput").value="";$id("minScore").value="0";$id("bodyOnly").checked=false;$id("unreadOnly").checked=false;renderCategories();renderFeed();$id("newsSection").scrollIntoView({block:"start",behavior:"smooth"})};
+$id("savedButton").onclick=()=>{if(!["summary","news"].includes(activeView))navigateView("news",false);state.savedOnly=!state.savedOnly;state.category="all";$id("searchInput").value="";$id("minScore").value="0";$id("bodyOnly").checked=false;$id("unreadOnly").checked=false;renderCategories();renderFeed();$id("newsSection").scrollIntoView({block:"start",behavior:"smooth"})};
 $id("themeButton").onclick=()=>setTheme(state.theme==="dark"?"light":"dark");
-$id("homeLink").onclick=e=>{e.preventDefault();state.savedOnly=false;state.category="all";$id("searchInput").value="";$id("minScore").value="0";$id("bodyOnly").checked=false;$id("unreadOnly").checked=false;renderCategories();renderFeed();window.scrollTo({top:0,behavior:"smooth"})};
+$id("homeLink").onclick=e=>{e.preventDefault();navigateView("summary",false);state.savedOnly=false;state.category="all";$id("searchInput").value="";$id("minScore").value="0";$id("bodyOnly").checked=false;$id("unreadOnly").checked=false;renderCategories();renderFeed();window.scrollTo({top:0,behavior:"smooth"})};
 for(const id of ["period","sort","minScore","bodyOnly","unreadOnly"])$id(id).addEventListener("change",renderFeed);
 $id("searchInput").addEventListener("input",renderFeed);
-setTheme(state.theme);renderCategories();loadMarkets();load();
+// 5.0: URL 해시로 화면 전환. 기존 뉴스/시장 데이터와 상태는 유지.
+const views=new Set(["summary","markets","news","calendar"]);
+let activeView="summary";
+function showView(view){
+ activeView=views.has(view)?view:"summary";
+ $id("marketSection").hidden=!["summary","markets"].includes(activeView);
+ $id("newsView").hidden=!["summary","news"].includes(activeView);
+ $id("calendarSection").hidden=!["summary","calendar"].includes(activeView);
+ $id("calendarSummary").hidden=activeView!=="summary";
+ $id("calendarFull").hidden=activeView!=="calendar";
+ $id("calendarMore").hidden=activeView!=="summary";
+ document.querySelectorAll(".site-nav a").forEach(a=>{
+  if(a.hash==="#"+activeView)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
+ });
+}
+function navigateView(view,scroll=true){
+ if(location.hash!=="#"+view)history.pushState(null,"","#"+view);
+ showView(view);
+ if(scroll)window.scrollTo({top:0,behavior:"instant"});
+}
+function hashView(){showView(location.hash.slice(1));window.scrollTo({top:0,behavior:"instant"})}
+window.addEventListener("hashchange",hashView);
+window.addEventListener("popstate",hashView);
+document.querySelectorAll(".site-nav a,#calendarMore").forEach(a=>a.addEventListener("click",e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();navigateView(a.hash.slice(1))}));
+
+// Notion 일정표: 날짜/태그/완료만 표시, 수정은 Notion에서.
+const isoDay=d=>d.toISOString().slice(0,10);
+const dayAt=s=>new Date(s+"T00:00:00Z");
+const addDays=(s,n)=>{const d=dayAt(s);d.setUTCDate(d.getUTCDate()+n);return isoDay(d)};
+const monthAt=s=>dayAt(s.slice(0,7)+"-01");
+const monthEnd=m=>isoDay(new Date(Date.UTC(m.getUTCFullYear(),m.getUTCMonth()+1,0)));
+const nextMonth=(m,n)=>new Date(Date.UTC(m.getUTCFullYear(),m.getUTCMonth()+n,1));
+const validDay=s=>typeof s==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(dayAt(s).getTime())&&isoDay(dayAt(s))===s;
+const validStamp=s=>typeof s==="string"&&validDay(s.slice(0,10))&&(s.length===10||(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+09:00$/.test(s)&&Number.isFinite(Date.parse(s))));
+const calendar={month:monthAt(kstDate()),selected:"",events:[],status:"loading",lo:"",hi:"",updated:""};
+const overlaps=(a,lo,hi)=>a.start.slice(0,10)<=hi&&a.end.slice(0,10)>=lo;
+const shortDate=s=>s.slice(5,10).replace("-","/")+(s.length>10?" "+s.slice(11,16):"");
+function eventDates(a){return shortDate(a.start)+(a.end!==a.start?" – "+shortDate(a.end):"")}
+function cleanEvent(a){
+ if(!a||typeof a.title!=="string"||!validStamp(a.start)||!validStamp(a.end)||a.end<a.start||typeof a.tag!=="string"||typeof a.completed!=="boolean"||!/^https:\/\/www\.notion\.so\/[0-9a-f]{32}$/.test(a.url||""))return null;
+ return {title:a.title.slice(0,500),start:a.start,end:a.end,tag:a.tag.slice(0,150),completed:a.completed,url:a.url}
+}
+function calCard(a){
+ const link=el("a","cal-event"+(a.completed?" done":""));link.href=a.url;link.target="_blank";link.rel="noopener noreferrer";
+ const top=el("div","cal-event-top");top.append(el("span","cal-tag",a.tag||"일정"),el("span","cal-status",a.completed?"✓ 완료":"Notion ↗"));
+ link.append(top,el("strong","",a.title),el("span","cal-date",eventDates(a)));
+ return link
+}
+function calMessage(){
+ return calendar.status==="loading"?"일정을 불러오는 중입니다.":calendar.status==="unconfigured"?"Notion 일정표 연결 설정이 아직 완료되지 않았습니다.":"일정을 불러오지 못했습니다. 다음 자동 갱신 또는 GitHub Actions 로그를 확인해 주세요."
+}
+function renderCalCards(target,events,noEvents){
+ target.replaceChildren();
+ if(calendar.status!=="ok"){target.append(el("p","cal-message",calMessage()));return}
+ if(!events.length){target.append(el("p","cal-message",noEvents));return}
+ events.forEach(a=>target.append(calCard(a)));
+}
+function renderCalendar(){
+ const today=kstDate(),m=calendar.month,first=isoDay(m),last=monthEnd(m);
+ const upcoming=calendar.events.filter(a=>overlaps(a,today,addDays(today,6)));
+ $id("calSummaryCount").textContent=calendar.status==="ok"?upcoming.length+"건":"";
+ renderCalCards($id("calendarUpcoming"),upcoming,"앞으로 7일간 등록된 일정이 없습니다.");
+ $id("calMonthLabel").textContent=m.getUTCFullYear()+"년 "+(m.getUTCMonth()+1)+"월";
+ $id("calPrev").disabled=calendar.status==="ok"&&first<=calendar.lo;
+ $id("calNext").disabled=calendar.status==="ok"&&last>=calendar.hi;
+ const grid=$id("calGrid");grid.replaceChildren();
+ ["일","월","화","수","목","금","토"].forEach(w=>grid.append(el("div","cal-weekday",w)));
+ const gridStart=addDays(first,-m.getUTCDay());
+ const cells=Math.ceil((m.getUTCDay()+Number(last.slice(-2)))/7)*7;
+ for(let i=0;i<cells;i++){
+  const day=addDays(gridStart,i),items=calendar.events.filter(a=>overlaps(a,day,day));
+  const b=el("div","cal-cell"+(day.slice(0,7)!==first.slice(0,7)?" outside":"")+(day===today?" today":"")+(day===calendar.selected?" selected":""));
+  const dayButton=el("button","cal-daynum",String(Number(day.slice(-2))));dayButton.type="button";
+  dayButton.setAttribute("aria-label",day+" 일정 "+items.length+"건");dayButton.setAttribute("aria-pressed",String(day===calendar.selected));
+  dayButton.onclick=()=>{calendar.selected=calendar.selected===day?"":day;renderCalendar()};
+  b.append(dayButton);
+  items.slice(0,2).forEach(a=>{const link=el("a","cal-mini"+(a.completed?" done":""),a.title);link.href=a.url;link.target="_blank";link.rel="noopener noreferrer";link.title=a.title+" · "+eventDates(a);b.append(link)});
+  if(items.length>2){const more=el("button","cal-more calendar-control","+"+(items.length-2));more.type="button";more.onclick=()=>{calendar.selected=day;renderCalendar()};b.append(more)}
+  grid.append(b);
+ }
+ const selected=calendar.selected,lo=selected||first,hi=selected||last;
+ $id("calListTitle").textContent=selected?shortDate(selected)+" 일정":"이번 달 일정";
+ $id("calAll").hidden=!selected;
+ const outside=calendar.status==="ok"&&(hi<calendar.lo||lo>calendar.hi);
+ renderCalCards($id("calList"),calendar.events.filter(a=>overlaps(a,lo,hi)),outside?"공개 조회 기간 밖입니다.":"등록된 일정이 없습니다.");
+ $id("calNote").textContent=calendar.status==="ok"?"갱신 "+formatUpdate(calendar.updated)+" · 공개 조회 기간 "+calendar.lo+" ~ "+calendar.hi+" · 일정 클릭 시 Notion에서 수정": "일정 클릭 시 Notion에서 수정할 수 있습니다.";
+}
+function moveMonth(n){calendar.month=nextMonth(calendar.month,n);calendar.selected="";renderCalendar()}
+$id("calPrev").onclick=()=>moveMonth(-1);
+$id("calNext").onclick=()=>moveMonth(1);
+$id("calToday").onclick=()=>{calendar.month=monthAt(kstDate());calendar.selected=kstDate();renderCalendar()};
+$id("calAll").onclick=()=>{calendar.selected="";renderCalendar()};
+async function loadCalendar(){
+ renderCalendar();
+ try{
+  const r=await fetch("./calendar_data.json",{cache:"no-store"});if(!r.ok)throw Error("calendar HTTP");
+  const data=await r.json();
+  if(!["ok","unconfigured","unavailable"].includes(data.status)||!Array.isArray(data.events)||!validDay(data.range_start)||!validDay(data.range_end))throw Error("calendar format");
+  calendar.status=data.status;calendar.lo=data.range_start;calendar.hi=data.range_end;calendar.updated=data.updated_at;
+  calendar.events=data.status==="ok"?data.events.map(cleanEvent).filter(Boolean).sort((a,b)=>a.start.localeCompare(b.start)||a.title.localeCompare(b.title)):[];
+ }catch{calendar.status="unavailable";calendar.events=[]}
+ renderCalendar();
+}
+
+showView(location.hash.slice(1));setTheme(state.theme);renderCategories();loadMarkets();load();loadCalendar();
 </script>
 </body>
 </html>
