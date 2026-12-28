@@ -8,7 +8,7 @@ on:
   workflow_call:
     inputs:
       market_only:
-        description: '기존 공개 뉴스는 유지하고 시장지표만 새로 배포'
+        description: '기존 공개 뉴스는 유지하고 시장지표와 일정표 갱신'
         type: boolean
         default: false
     secrets:
@@ -18,6 +18,10 @@ on:
         required: true
       PUBLIC_DATA_STOCK_API_KEY:
         required: true
+      NOTION_CALENDAR_TOKEN:
+        required: false
+      NOTION_CALENDAR_DATABASE_ID:
+        required: false
 
 # 뉴스/시장 배포를 같은 그룹으로 직렬화합니다.
 concurrency:
@@ -125,6 +129,12 @@ jobs:
           PUBLIC_DATA_STOCK_API_KEY: ${{ secrets.PUBLIC_DATA_STOCK_API_KEY }}
         run: python -u market_data.py
 
+      - name: Notion 일정표 읽기 전용 조회
+        env:
+          NOTION_CALENDAR_TOKEN: ${{ secrets.NOTION_CALENDAR_TOKEN }}
+          NOTION_CALENDAR_DATABASE_ID: ${{ secrets.NOTION_CALENDAR_DATABASE_ID }}
+        run: python -u calendar_data.py
+
       - name: 공개 사이트용 파일만 별도 준비
         run: |
           python - <<'PY'
@@ -188,6 +198,18 @@ jobs:
               json.dumps({"version": 2, "checked_at": market["checked_at"],
                           "watchlist": safe_watchlist, "quotes": safe_quotes},
                          ensure_ascii=False, indent=2), encoding="utf-8")
+          calendar = json.loads(Path("calendar_data.json").read_text(encoding="utf-8"))
+          # 일정표는 공개용 필드만 복사. 상세 본문/다른 속성/토큰은 포함하지 않음.
+          calendar_fields = ("title", "start", "end", "tag", "completed", "url")
+          safe_calendar = {
+              k: calendar[k] for k in ("status", "updated_at", "range_start", "range_end")
+          }
+          safe_calendar["events"] = [
+              {k: event[k] for k in calendar_fields}
+              for event in calendar["events"]
+          ] if calendar["status"] == "ok" else []
+          (target / "calendar_data.json").write_text(
+              json.dumps(safe_calendar, ensure_ascii=False, indent=2), encoding="utf-8")
           (target / ".nojekyll").touch()
           print(f"공개 사이트 준비 완료: 뉴스 {len(output['articles'])}건 / "
                 f"국내 관심 종목 {len(safe_watchlist)}개")
