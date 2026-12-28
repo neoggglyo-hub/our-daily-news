@@ -18,6 +18,8 @@ on:
         required: true
       PUBLIC_DATA_STOCK_API_KEY:
         required: true
+      ECOS_API_KEY:
+        required: false
       NOTION_CALENDAR_TOKEN:
         required: false
       NOTION_CALENDAR_DATABASE_ID:
@@ -122,11 +124,12 @@ jobs:
           restore-keys: |
             market-closes-v1-
 
-      - name: 관심 종목의 최근 거래일 종가 수집
+      - name: 관심 종목 종가 및 원·달러 환율 수집
         env:
           PUBLIC_DATA_INDEX_API_KEY: ${{ secrets.PUBLIC_DATA_INDEX_API_KEY }}
           PUBLIC_DATA_ETF_API_KEY: ${{ secrets.PUBLIC_DATA_ETF_API_KEY }}
           PUBLIC_DATA_STOCK_API_KEY: ${{ secrets.PUBLIC_DATA_STOCK_API_KEY }}
+          ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
         run: python -u market_data.py
 
       - name: Notion 일정표 읽기 전용 조회
@@ -181,7 +184,7 @@ jobs:
           safe_watchlist = [
               {k: row[k] for k in ("id", "type", "code", "name")} for row in rows
           ]
-          symbols = [row["id"] for row in safe_watchlist] + ["nasdaq", "sp500"]
+          symbols = [row["id"] for row in safe_watchlist] + ["nasdaq", "sp500", "usdkrw"]
           safe_market_fields = ("date", "close", "previous_date", "previous_close",
                                 "source", "source_url", "status")
           safe_quotes = {
