@@ -719,7 +719,7 @@ function renderCalCards(target,events,noEvents){
 const FULL_DAYS=28;
 const dayOffset=(a,b)=>Math.round((dayAt(b)-dayAt(a))/86400000);
 function tagTone(tag){
- const preferred={"두기":0,"밍모":1,"데이트":2};
+ const preferred={"두기":0,"밍묘":1,"밍모":1,"데이트":2};
  if(Object.hasOwn(preferred,tag))return preferred[tag];
  return [...tag].reduce((n,c)=>(n*31+c.codePointAt(0))%5,0);
 }
