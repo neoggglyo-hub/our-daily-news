@@ -224,6 +224,29 @@ button.timeline-day{cursor:pointer}
 @media(max-width:760px){.anniversary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.anniv-card{padding:12px}.anniv-form-grid{grid-template-columns:1fr}.anniv-form{padding:12px}.anniv-count{font-size:25px}}
 @media(max-width:320px){.anniversary-grid{grid-template-columns:1fr}}
+/* 5.3.1: four main tabs stay fixed; compact anniversary rail can scroll independently. */
+.header-navigation{display:flex;align-items:center;gap:18px;padding-bottom:10px;min-width:0}
+.header-navigation .site-nav{flex:0 0 auto;padding:0;overflow:visible;white-space:nowrap}
+.anniv-rail{display:flex;align-items:center;gap:5px;flex:1;min-width:0;justify-content:flex-end}
+.anniv-strip{display:flex;align-items:stretch;gap:6px;flex:0 1 auto;min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent;padding:2px 0 3px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}
+.anniv-compact.anniv-card{flex:0 0 auto;width:110px;padding:5px 10px 6px;gap:2px;border-radius:9px;box-shadow:none;scroll-snap-align:start;background:var(--bg);line-height:1.2;text-align:left}
+.anniv-compact.anniv-card::before{height:2px}
+.anniv-compact .anniv-title{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.4}
+.anniv-compact .anniv-count{font-size:19px;line-height:1.15;letter-spacing:-.02em;white-space:nowrap}
+.anniv-arrow{display:grid;place-items:center;flex:none;width:25px;height:34px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--muted);font-size:19px;line-height:1}
+.anniv-arrow:hover:not(:disabled){background:var(--green-soft);color:var(--green2)}
+.anniv-arrow:disabled{opacity:.35;cursor:default}
+@media(max-width:900px){
+ .header-navigation{flex-direction:column;gap:5px;align-items:stretch;padding-bottom:7px}
+ .header-navigation .site-nav{justify-content:flex-start;flex:0 0 auto}
+ .header-navigation .site-nav a{flex:1;padding:9px 7px}
+ .anniv-rail{justify-content:flex-start}
+ .anniv-strip{flex:1}
+ .anniv-compact.anniv-card{width:104px;padding:4px 8px 5px}
+ .anniv-compact .anniv-count{font-size:18px}
+ #newsSection,#newsView,#marketSection,#calendarSection{scroll-margin-top:195px}
+}
+@media(max-width:360px){.header-navigation{gap:4px}.header-navigation .site-nav a{padding:8px 4px;font-size:11px}.anniv-arrow{width:22px}}
 </style>
 </head>
 <body>
@@ -236,12 +259,19 @@ button.timeline-day{cursor:pointer}
     <button id="themeButton" type="button" class="icon-button" title="화면 테마 변경" aria-label="다크 모드 켜기"><span id="themeIcon" aria-hidden="true">🌙</span></button>
   </div>
 </div>
-<nav class="wrap site-nav" aria-label="화면 메뉴">
-  <a href="#summary" aria-current="page">🏠 요약</a>
-  <a href="#markets">📈 시장지표</a>
-  <a href="#news">📰 뉴스</a>
-  <a href="#calendar">🗓️ 일정표</a>
-</nav>
+<div class="wrap header-navigation">
+  <nav class="site-nav" aria-label="화면 메뉴">
+    <a href="#summary" aria-current="page">🏠 요약</a>
+    <a href="#markets">📈 시장지표</a>
+    <a href="#news">📰 뉴스</a>
+    <a href="#calendar">🗓️ 일정표</a>
+  </nav>
+  <div class="anniv-rail" aria-label="우리의 기념일">
+    <button id="annivPrev" class="anniv-arrow" type="button" aria-label="이전 기념일 보기" aria-controls="annivStrip">‹</button>
+    <div id="annivStrip" class="anniv-strip" role="region" tabindex="0" aria-label="기념일 가로 스크롤"></div>
+    <button id="annivNext" class="anniv-arrow" type="button" aria-label="다음 기념일 보기" aria-controls="annivStrip">›</button>
+  </div>
+</div>
 </header>
 <main class="wrap">
 
@@ -282,7 +312,7 @@ button.timeline-day{cursor:pointer}
     </div>
     <p id="calNote" class="cal-note">일정을 클릭하면 Notion 원본이 열립니다.</p>
   </div>
-  <section class="anniversary-section" aria-labelledby="anniversaryTitle">
+  <section id="annivManagement" class="anniversary-section" aria-labelledby="anniversaryTitle" hidden>
     <div class="calendar-head"><h2 id="anniversaryTitle">💝 우리의 기념일</h2><button class="calendar-control" id="annivAdd" type="button" aria-expanded="false" aria-controls="annivForm">＋ 기념일 추가</button></div>
     <div id="annivGrid" class="anniversary-grid"></div>
     <form id="annivForm" class="anniv-form" hidden>
@@ -353,7 +383,7 @@ button.timeline-day{cursor:pointer}
 </div>
 </div>
 </main>
-<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 5.3</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
+<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 5.3.1</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
 <div id="toast" class="toast" role="status" hidden></div>
 <noscript><div class="wrap notice">뉴스를 읽으려면 브라우저의 JavaScript를 활성화해 주세요.</div></noscript>
 <script>
@@ -723,6 +753,7 @@ function showView(view){
  $id("calendarSummary").hidden=activeView!=="summary";
  $id("calendarFull").hidden=activeView!=="calendar";
  $id("calendarMore").hidden=activeView!=="summary";
+ $id("annivManagement").hidden=activeView!=="calendar";
  document.querySelectorAll(".site-nav a").forEach(a=>{
   if(a.hash==="#"+activeView)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
  });
@@ -891,12 +922,32 @@ function anniversaryDisplay(a,today){
 }
 let annivEditing=null,annivLastDate="";
 function annivFeedback(message,error=false){const host=$id("annivFeedback");host.textContent=message;host.classList.toggle("error",error)}
-function renderAnniversaries(){
- const host=$id("annivGrid"),today=kstDate();host.replaceChildren();annivLastDate=today;
+function updateAnnivArrows(){
+ const strip=$id("annivStrip");
+ $id("annivPrev").disabled=strip.scrollLeft<=1;
+ $id("annivNext").disabled=strip.scrollLeft+strip.clientWidth>=strip.scrollWidth-1
+}
+function moveAnnivRail(direction){
+ const strip=$id("annivStrip");
+ strip.scrollBy({left:direction*Math.max(110,Math.floor(strip.clientWidth*.75)),behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"})
+}
+$id("annivPrev").onclick=()=>moveAnnivRail(-1);
+$id("annivNext").onclick=()=>moveAnnivRail(1);
+$id("annivStrip").addEventListener("scroll",updateAnnivArrows,{passive:true});
+window.addEventListener("resize",updateAnnivArrows);
+if(typeof ResizeObserver!=="undefined"){const observer=new ResizeObserver(updateAnnivArrows);observer.observe($id("annivStrip"))}
+function renderAnniversaries(scrollToEnd=false){
+ const host=$id("annivGrid"),strip=$id("annivStrip"),scrollLeft=strip.scrollLeft,today=kstDate();
+ host.replaceChildren();strip.replaceChildren();annivLastDate=today;
  const fixedIds=new Set(ANNIV_FIXED.map(a=>a.id));
  for(const a of [...ANNIV_FIXED,...getAnniversaries()]){
   const display=anniversaryDisplay(a,today),card=el("article","anniv-card");
   card.dataset.kind=a.mode;card.append(el("div","anniv-title",(a.icon||"📅")+" "+a.name),el("strong","anniv-count",display.label),el("span","anniv-date",display.description));
+  const compact=el("div","anniv-card anniv-compact");
+  compact.dataset.kind=a.mode;compact.title=a.name+" · "+display.label+" · "+display.description;
+  compact.setAttribute("aria-label",compact.title);
+  compact.append(el("span","anniv-title",(a.icon||"📅")+" "+a.name),el("strong","anniv-count",display.label));
+  strip.append(compact);
   if(!fixedIds.has(a.id)){
    const actions=el("div","anniv-actions"),edit=el("button","","수정"),remove=el("button","","삭제");
    edit.type=remove.type="button";edit.setAttribute("aria-label",a.name+" 수정");remove.setAttribute("aria-label",a.name+" 삭제");
@@ -911,6 +962,8 @@ function renderAnniversaries(){
   }
   host.append(card)
  }
+ strip.scrollLeft=scrollToEnd?strip.scrollWidth:scrollLeft;
+ updateAnnivArrows();
 }
 function changeAnnivHelp(){
  const m=$id("annivMode").value;
@@ -935,7 +988,7 @@ $id("annivForm").addEventListener("submit",e=>{
  if(!annivEditing&&items.length>=100){annivFeedback("최대 100개까지 추가할 수 있습니다.",true);return}
  const updated=annivEditing?items.map(item=>item.id===annivEditing?a:item):[...items,a];
  if(!write(ANNIV_KEY,updated)){annivFeedback("저장할 수 없습니다. 브라우저의 로컬 저장소를 확인해 주세요.",true);return}
- closeAnnivForm();renderAnniversaries();annivFeedback("이 브라우저에 기념일을 저장했어요.");$id("annivAdd").focus()
+ const newEntry=!annivEditing;closeAnnivForm();renderAnniversaries(newEntry);annivFeedback("이 브라우저에 기념일을 저장했어요.");$id("annivAdd").focus()
 });
 window.addEventListener("storage",event=>{if(event.key===ANNIV_KEY){closeAnnivForm();renderAnniversaries()}});
 setInterval(()=>{if(kstDate()!==annivLastDate)renderAnniversaries()},60000);
