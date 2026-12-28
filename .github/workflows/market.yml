@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   market:
-    name: 시장지표만 수집 및 사이트 배포
+    name: 시장지표·일정표 갱신 및 사이트 배포
     uses: ./.github/workflows/schedule.yml
     with:
       market_only: true
@@ -21,3 +21,5 @@ jobs:
       PUBLIC_DATA_INDEX_API_KEY: ${{ secrets.PUBLIC_DATA_INDEX_API_KEY }}
       PUBLIC_DATA_ETF_API_KEY: ${{ secrets.PUBLIC_DATA_ETF_API_KEY }}
       PUBLIC_DATA_STOCK_API_KEY: ${{ secrets.PUBLIC_DATA_STOCK_API_KEY }}
+      NOTION_CALENDAR_TOKEN: ${{ secrets.NOTION_CALENDAR_TOKEN }}
+      NOTION_CALENDAR_DATABASE_ID: ${{ secrets.NOTION_CALENDAR_DATABASE_ID }}
