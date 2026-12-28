@@ -195,6 +195,35 @@ button.timeline-day{cursor:pointer}
 #newsSection{scroll-margin-top:135px}
 #newsView,#marketSection,#calendarSection{scroll-margin-top:135px}
 @media(max-width:600px){.site-nav{gap:4px;padding-bottom:8px}.site-nav a{flex:1;padding:9px 5px;font-size:12px;gap:4px}.calendar-section{margin:20px 0 26px}.calendar-box{padding:10px}.cal-month-head h3{font-size:13px;overflow-wrap:anywhere}.calendar-control{padding:7px 9px}.cal-summary-grid{grid-template-columns:1fr}.calendar-head h2{font-size:18px}}
+/* 5.3: personal anniversary countdowns. Custom entries are local to this browser. */
+.anniversary-section{margin-top:22px}
+.anniversary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.anniv-card{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:15px;min-width:0;display:flex;flex-direction:column;gap:7px;box-shadow:var(--shadow);overflow:hidden}
+.anniv-card::before{content:"";position:absolute;top:0;left:0;right:0;height:3px;background:var(--anniv-accent)}
+.anniv-card[data-kind="past"]{--anniv-accent:#cb7792;--anniv-ink:#ac476c}
+.anniv-card[data-kind="annual"]{--anniv-accent:#cd9b4d;--anniv-ink:#926719}
+.anniv-card[data-kind="once"]{--anniv-accent:#6699d6;--anniv-ink:#315f9a}
+:root[data-theme="dark"] .anniv-card[data-kind="past"]{--anniv-ink:#f4b3cd}
+:root[data-theme="dark"] .anniv-card[data-kind="annual"]{--anniv-ink:#f3d38e}
+:root[data-theme="dark"] .anniv-card[data-kind="once"]{--anniv-ink:#accbff}
+.anniv-title{font-size:14px;font-weight:750;overflow-wrap:anywhere}
+.anniv-count{font-size:clamp(23px,3vw,32px);font-weight:850;letter-spacing:-.035em;color:var(--anniv-ink);line-height:1.15;font-variant-numeric:tabular-nums}
+.anniv-date{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.anniv-actions{display:flex;gap:6px;justify-content:flex-end;margin-top:auto}
+.anniv-actions button{background:transparent;border:1px solid var(--line);border-radius:7px;padding:4px 8px;color:var(--muted);font-size:11px;font-weight:650}
+.anniv-actions button:hover{color:var(--text);background:var(--soft)}
+.anniv-form{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:15px;background:var(--surface)}
+.anniv-form h3{font-size:15px;margin:0 0 12px}
+.anniv-form-grid{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:10px}
+.anniv-form label{font-size:12px;font-weight:750;color:var(--muted);display:flex;flex-direction:column;gap:5px;min-width:0}
+.anniv-form input,.anniv-form select{width:100%;min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;font-size:14px}
+.anniv-form-footer{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+.anniv-save{background:var(--green-soft);color:var(--green2)}
+.anniv-feedback{color:var(--muted);font-size:12px;margin:7px 0 0;min-height:0}
+.anniv-feedback.error{color:#c45b65}
+@media(max-width:760px){.anniversary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.anniv-card{padding:12px}.anniv-form-grid{grid-template-columns:1fr}.anniv-form{padding:12px}.anniv-count{font-size:25px}}
+@media(max-width:320px){.anniversary-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -253,6 +282,22 @@ button.timeline-day{cursor:pointer}
     </div>
     <p id="calNote" class="cal-note">일정을 클릭하면 Notion 원본이 열립니다.</p>
   </div>
+  <section class="anniversary-section" aria-labelledby="anniversaryTitle">
+    <div class="calendar-head"><h2 id="anniversaryTitle">💝 우리의 기념일</h2><button class="calendar-control" id="annivAdd" type="button" aria-expanded="false" aria-controls="annivForm">＋ 기념일 추가</button></div>
+    <div id="annivGrid" class="anniversary-grid"></div>
+    <form id="annivForm" class="anniv-form" hidden>
+      <h3 id="annivFormTitle">기념일 추가</h3>
+      <div class="anniv-form-grid">
+        <label>이름<input id="annivName" type="text" required maxlength="60" placeholder="예: 제주도 여행" autocomplete="off"></label>
+        <label>날짜<input id="annivDate" type="date" required min="1900-01-01" max="2199-12-31"></label>
+        <label>계산 방식<select id="annivMode"><option value="once">D-Day · 특정 날짜까지</option><option value="past">D+ · 시작일부터</option><option value="annual">D-Day · 매년 반복</option></select></label>
+      </div>
+      <p id="annivHelp" class="cal-note">날짜까지 남은 일수를 표시하고, 지난 일정은 D+로 표시합니다.</p>
+      <div class="anniv-form-footer"><button id="annivCancel" type="button" class="calendar-control">취소</button><button type="submit" class="calendar-control anniv-save">저장</button></div>
+    </form>
+    <p class="cal-note">시작일 당일은 D+0, 생일 당일은 D-DAY. 추가한 기념일은 현재 브라우저에만 저장됩니다.</p>
+    <div id="annivFeedback" class="anniv-feedback" role="status" aria-live="polite"></div>
+  </section>
 </section>
 <div id="newsView">
 <section class="welcome">
@@ -308,7 +353,7 @@ button.timeline-day{cursor:pointer}
 </div>
 </div>
 </main>
-<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 5.2</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
+<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 5.3</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
 <div id="toast" class="toast" role="status" hidden></div>
 <noscript><div class="wrap notice">뉴스를 읽으려면 브라우저의 JavaScript를 활성화해 주세요.</div></noscript>
 <script>
@@ -808,6 +853,93 @@ async function loadCalendar(){
  }catch{calendar.status="unavailable";calendar.events=[]}
  renderCalendar();
 }
+
+// 5.3: anniversary date-only math in Korean time; no external API or secrets.
+const ANNIV_KEY="our-daily-anniversaries-v1";
+const ANNIV_FIXED=[
+ {id:"first-met",name:"첫 만남",date:"2024-04-05",mode:"past",icon:"🌷"},
+ {id:"together",name:"사귄 날",date:"2024-05-27",mode:"past",icon:"💗"},
+ // 2000 is only a leap-year anchor for annual month/day; birth year is not known or used.
+ {id:"dugi-birthday",name:"두기 생일",date:"2000-05-03",mode:"annual",icon:"🎂"},
+ {id:"mingmyo-birthday",name:"밍묘 생일",date:"2000-10-08",mode:"annual",icon:"🎂"}
+];
+function validAnniversary(a){
+ return a&&typeof a.id==="string"&&/^custom-[a-z0-9-]{1,90}$/.test(a.id)&&typeof a.name==="string"&&a.name.trim().length>0&&a.name.length<=60&&validDay(a.date)&&a.date>="1900-01-01"&&a.date<="2199-12-31"&&["once","past","annual"].includes(a.mode)
+}
+function getAnniversaries(){
+ const data=read(ANNIV_KEY,[]);
+ if(!Array.isArray(data))return [];
+ const seen=new Set();
+ return data.filter(a=>{if(!validAnniversary(a)||seen.has(a.id))return false;seen.add(a.id);return true}).slice(0,100)
+}
+function annualDate(date,year){
+ let mmdd=date.slice(5);
+ // 2/29 birthdays count on February 28 in non-leap years.
+ if(mmdd==="02-29"&&!validDay(year+"-02-29"))mmdd="02-28";
+ return year+"-"+mmdd
+}
+function anniversaryDisplay(a,today){
+ let target=a.date;
+ if(a.mode==="annual"){
+  let year=Number(today.slice(0,4));
+  target=annualDate(a.date,year);
+  if(target<today)target=annualDate(a.date,year+1)
+ }
+ const diff=dayOffset(today,target),n=Math.abs(diff).toLocaleString("ko-KR");
+ const label=diff===0?(a.mode==="past"?"D+0":"D-DAY"):diff>0?"D-"+n:"D+"+n;
+ return {label,target,diff,description:a.mode==="annual"?"매년 "+Number(a.date.slice(5,7))+"월 "+Number(a.date.slice(8,10))+"일 · 다음 "+target:a.date+(a.mode==="past"?"부터":diff<0?" · 지난 일정":"")}
+}
+let annivEditing=null,annivLastDate="";
+function annivFeedback(message,error=false){const host=$id("annivFeedback");host.textContent=message;host.classList.toggle("error",error)}
+function renderAnniversaries(){
+ const host=$id("annivGrid"),today=kstDate();host.replaceChildren();annivLastDate=today;
+ const fixedIds=new Set(ANNIV_FIXED.map(a=>a.id));
+ for(const a of [...ANNIV_FIXED,...getAnniversaries()]){
+  const display=anniversaryDisplay(a,today),card=el("article","anniv-card");
+  card.dataset.kind=a.mode;card.append(el("div","anniv-title",(a.icon||"📅")+" "+a.name),el("strong","anniv-count",display.label),el("span","anniv-date",display.description));
+  if(!fixedIds.has(a.id)){
+   const actions=el("div","anniv-actions"),edit=el("button","","수정"),remove=el("button","","삭제");
+   edit.type=remove.type="button";edit.setAttribute("aria-label",a.name+" 수정");remove.setAttribute("aria-label",a.name+" 삭제");
+   edit.onclick=()=>openAnnivForm(a);
+   remove.onclick=()=>{
+    if(!window.confirm(a.name+" 기념일을 삭제할까요?"))return;
+    if(!write(ANNIV_KEY,getAnniversaries().filter(item=>item.id!==a.id))){annivFeedback("저장할 수 없습니다. 브라우저 설정을 확인해 주세요.",true);return}
+    if(annivEditing===a.id)closeAnnivForm();
+    renderAnniversaries();annivFeedback("기념일을 삭제했어요.")
+   };
+   actions.append(edit,remove);card.append(actions)
+  }
+  host.append(card)
+ }
+}
+function changeAnnivHelp(){
+ const m=$id("annivMode").value;
+ $id("annivHelp").textContent=m==="annual"?"연도는 무시하고 매년 같은 월·일을 계산합니다. 2월 29일은 평년에 2월 28일로 표시합니다.":m==="past"?"시작일 당일 D+0, 이후 지난 일수를 계산합니다.":"특정 날짜까지 남은 일수를 표시하고, 날짜가 지나면 D+로 표시합니다."
+}
+function openAnnivForm(a=null){
+ annivEditing=a?a.id:null;$id("annivFormTitle").textContent=a?"기념일 수정":"기념일 추가";
+ $id("annivName").value=a?a.name:"";$id("annivDate").value=a?a.date:kstDate();$id("annivMode").value=a?a.mode:"once";
+ changeAnnivHelp();$id("annivForm").hidden=false;$id("annivAdd").setAttribute("aria-expanded","true");annivFeedback("");$id("annivName").focus()
+}
+function closeAnnivForm(){annivEditing=null;$id("annivForm").hidden=true;$id("annivAdd").setAttribute("aria-expanded","false")}
+$id("annivAdd").onclick=()=>{$id("annivForm").hidden?openAnnivForm():closeAnnivForm()};
+$id("annivCancel").onclick=()=>{closeAnnivForm();$id("annivAdd").focus()};
+$id("annivMode").onchange=changeAnnivHelp;
+$id("annivForm").addEventListener("submit",e=>{
+ e.preventDefault();
+ const items=getAnniversaries(),name=$id("annivName").value.trim(),date=$id("annivDate").value,mode=$id("annivMode").value;
+ const id=annivEditing||"custom-"+(typeof crypto!=="undefined"&&crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,12));
+ const a={id,name,date,mode};
+ if(!validAnniversary(a)){annivFeedback("이름과 날짜를 올바르게 입력해 주세요.",true);return}
+ if(mode==="past"&&date>kstDate()){annivFeedback("D+ 시작일은 오늘 또는 과거 날짜를 입력해 주세요.",true);return}
+ if(!annivEditing&&items.length>=100){annivFeedback("최대 100개까지 추가할 수 있습니다.",true);return}
+ const updated=annivEditing?items.map(item=>item.id===annivEditing?a:item):[...items,a];
+ if(!write(ANNIV_KEY,updated)){annivFeedback("저장할 수 없습니다. 브라우저의 로컬 저장소를 확인해 주세요.",true);return}
+ closeAnnivForm();renderAnniversaries();annivFeedback("이 브라우저에 기념일을 저장했어요.");$id("annivAdd").focus()
+});
+window.addEventListener("storage",event=>{if(event.key===ANNIV_KEY){closeAnnivForm();renderAnniversaries()}});
+setInterval(()=>{if(kstDate()!==annivLastDate)renderAnniversaries()},60000);
+renderAnniversaries();
 
 showView(location.hash.slice(1));setTheme(state.theme);renderCategories();loadMarkets();load();loadCalendar();
 </script>
