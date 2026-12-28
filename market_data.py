@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote as urlquote, unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 import requests
@@ -43,6 +43,9 @@ DEFAULT_DOMESTIC = [
     {"type": "etf", "code": "0072R0", "name": "TIGER KRX금현물"},
 ]
 US_SYMBOLS = ("nasdaq", "sp500")
+FX_SYMBOL = "usdkrw"
+FX_NAME = "원·달러 환율"
+FX_SOURCE = ("한국은행 ECOS", "https://ecos.bok.or.kr/")
 INDEX_ALIASES = {"KOSPI": ("코스피", "KOSPI"), "KOSDAQ": ("코스닥", "KOSDAQ")}
 
 
@@ -347,6 +350,84 @@ def collect_official_quotes(items, today, budget=COLLECTION_BUDGET):
     return result
 
 
+def parse_ecos_rate(payload, today):
+    """ECOS 731Y001 / 0000001: 원/미국달러(매매기준율) 일별 통계."""
+    if not isinstance(payload, dict):
+        raise ValueError("환율 응답 형식 오류")
+    if "RESULT" in payload:
+        raise ValueError("ECOS 응답 오류")
+    rows = payload.get("StatisticSearch", {}).get("row", [])
+    if not isinstance(rows, list):
+        raise ValueError("환율 응답 형식 오류")
+    dated = {}
+    for row in rows:
+        try:
+            if row["STAT_CODE"] != "731Y001" or row["ITEM_CODE1"] != "0000001":
+                continue
+            day = iso_date(row["TIME"])
+            if not (today - timedelta(days=30)).isoformat() <= day <= today.isoformat():
+                continue
+            rate = close_value(row["DATA_VALUE"])
+            if day in dated and dated[day] != rate:
+                raise ValueError("동일 날짜 환율 불일치")
+            dated[day] = rate
+        except (KeyError, TypeError, InvalidOperation, AttributeError):
+            continue
+    if len(dated) < 2:
+        raise ValueError("최근 두 고시일의 환율 없음")
+    latest, previous = sorted(dated, reverse=True)[:2]
+    return valid_quote({"date": latest, "close": dated[latest],
+                        "previous_date": previous, "previous_close": dated[previous],
+                        "source": FX_SOURCE[0], "source_url": FX_SOURCE[1]}, today)
+
+
+def fetch_ecos_rate(today, get=requests.get):
+    key = os.getenv("ECOS_API_KEY", "").strip()
+    if not key:
+        return None, "ECOS_API_KEY 미등록"
+    start = (today - timedelta(days=30)).strftime("%Y%m%d")
+    end = today.strftime("%Y%m%d")
+    # 키가 URL 경로에 포함되는 API이므로 요청 URL이나 예외 원문을 로그에 남기지 않습니다.
+    endpoint = ("https://ecos.bok.or.kr/api/StatisticSearch/"
+                + urlquote(key, safe="") + f"/json/kr/1/100/731Y001/D/{start}/{end}/0000001")
+    try:
+        response = get(endpoint, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT), allow_redirects=False)
+        if response.status_code != 200:
+            return None, f"ECOS HTTP {response.status_code}"
+        data = response.json()
+        if isinstance(data, dict) and isinstance(data.get("RESULT"), dict):
+            code = str(data["RESULT"].get("CODE", ""))
+            return None, ("ECOS 응답코드 " + code if re.fullmatch(r"[A-Z]+-[0-9]+", code) else "ECOS 응답 오류")
+        return parse_ecos_rate(data, today), ""
+    except requests.RequestException:
+        return None, "ECOS 연결 또는 응답 시간 초과"
+    except (ValueError, TypeError, KeyError, InvalidOperation, AttributeError):
+        return None, "유효한 최근 두 고시일 환율 확인 실패"
+    except Exception:
+        return None, "ECOS 수집 오류"
+
+
+def merge_ecos_rate(fresh, reason, cached, saved, output):
+    previous = cached.get(FX_SYMBOL)
+    if previous and (previous["source"], previous["source_url"]) != FX_SOURCE:
+        previous = None
+    if fresh and (not previous or fresh["date"] >= previous["date"]):
+        data, status = fresh, "official"
+    elif previous:
+        data, status = previous, "cached"
+        print(f"::warning::{FX_NAME}: {reason or '더 최근의 확인값 유지'}")
+    else:
+        print(f"::warning::{FX_NAME}: {reason or '확인된 환율 없음'}")
+        return
+    saved[FX_SYMBOL] = data
+    output[FX_SYMBOL] = {**data, "status": status}
+    delta = data["close"] - data["previous_close"]
+    pct = delta / data["previous_close"] * 100
+    print(f"{FX_NAME}: {data['date']} 매매기준율 {data['close']:,.2f}원 / "
+          f"직전 고시일 {data['previous_date']} {data['previous_close']:,.2f}원 / "
+          f"{delta:+,.2f}원 ({pct:+.2f}%) / {status}")
+
+
 def atomic_json(path, data):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -391,10 +472,17 @@ def main():
         return check_apis(today)
 
     items = read_watchlist()
-    symbols = [row["id"] for row in items] + list(US_SYMBOLS)
+    symbols = [row["id"] for row in items] + list(US_SYMBOLS) + [FX_SYMBOL]
     manual = read_quotes(SEED, today, symbols)
     cached = read_quotes(CACHE, today, symbols)
-    fresh_quotes = collect_official_quotes(items, today)
+    # 독립된 ECOS API를 KRX 수집과 동시에 실행해 대기 시간을 최소화합니다.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fx_future = pool.submit(fetch_ecos_rate, today)
+        fresh_quotes = collect_official_quotes(items, today)
+        try:
+            fx_fresh, fx_reason = fx_future.result()
+        except Exception:
+            fx_fresh, fx_reason = None, "ECOS 수집 오류"
     saved = {}
     output = {s: {**manual[s], "status": "manual"} for s in US_SYMBOLS if s in manual}
     for item in items:
@@ -421,7 +509,8 @@ def main():
             print_quote(item["name"], quote, status)
         else:
             print(f"::warning::{item['name']}: 확인된 종가 없음")
-    # 이전 4.3 배포 코드가 읽는 필드와 호환됩니다.
+    merge_ecos_rate(fx_fresh, fx_reason, cached, saved, output)
+    # 기존 배포 코드가 읽는 필드와 호환됩니다.
     atomic_json(CACHE, saved)
     atomic_json(OUTPUT, {"version": 1, "checked_at": datetime.now(KST).isoformat(), "quotes": output, "watchlist": items})
     verified = sum(1 for quote, _ in fresh_quotes.values() if quote)
