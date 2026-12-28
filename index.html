@@ -158,23 +158,43 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
 .cal-month-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:16px}
 .cal-month-head h3{margin:0;font-size:19px}
 .cal-controls{display:flex;gap:6px;align-items:center}
-.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-left:1px solid var(--line);border-top:1px solid var(--line);border-radius:10px;overflow:hidden}
-.cal-weekday{padding:9px;text-align:center;background:var(--soft);border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);font-weight:bold}
-.cal-cell{min-height:104px;min-width:0;padding:5px;border:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);border-radius:0;background:var(--surface);display:flex;flex-direction:column;gap:4px;align-items:stretch;text-align:left}
-.cal-cell:hover,.cal-cell.selected{background:var(--green-soft)}
-.cal-cell.outside{color:var(--muted);opacity:.67}
-.cal-daynum{border:0;background:transparent;padding:0;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;font-size:12px;font-weight:bold}
-.cal-cell.today .cal-daynum{background:var(--green2);color:var(--bg);border-radius:50%}
-.cal-mini{background:var(--green-soft);color:var(--green2);font-size:11px;padding:4px 5px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cal-mini:hover{text-decoration:underline;filter:brightness(1.15)}
-.cal-mini.done{text-decoration:line-through;opacity:.75}
-.cal-more{font-size:10px;color:var(--muted);padding:2px 3px;align-self:flex-start}
+/* Horizontal timeline: a single bar covers each inclusive date range. */
+.timeline-scroll{max-width:100%;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;border:1px solid var(--line);border-radius:11px;scrollbar-color:var(--line) var(--surface);-webkit-overflow-scrolling:touch}
+.timeline-grid{display:grid;grid-template-columns:repeat(var(--days),minmax(92px,1fr));grid-template-rows:48px repeat(var(--lanes),42px);min-width:calc(var(--days) * 92px);position:relative;isolation:isolate;padding-bottom:8px}
+.timeline-day{grid-row:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;border:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--soft);color:var(--text);font-size:13px;line-height:1.2}
+button.timeline-day{cursor:pointer}
+.timeline-day small{font-size:10px;color:var(--muted)}
+.timeline-day.today{font-weight:800;color:var(--green2);background:var(--green-soft)}
+.timeline-day.selected{box-shadow:inset 0 -3px var(--green)}
+.timeline-day.weekend small{color:#c66b75}
+.timeline-shade{grid-row:2/-1;border-right:1px solid var(--line);pointer-events:none;z-index:-1;min-width:0}
+.timeline-shade.weekend{background:var(--soft);opacity:.42}
+.timeline-shade.today{border-left:2px solid var(--green);background:var(--green-soft);opacity:.6}
+.timeline-bar{display:flex;align-items:center;gap:6px;align-self:center;margin:3px 3px;height:32px;padding:0 8px;min-width:0;border-radius:6px;text-decoration:none!important;font-size:12px;font-weight:750;color:var(--event-ink);background:var(--event-bg);border:1px solid var(--event-edge);z-index:1;overflow:hidden}
+.timeline-bar span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.timeline-bar:hover{filter:brightness(.96);outline:1px solid var(--event-edge)}
+.timeline-bar.done{opacity:.67;text-decoration:line-through!important}
+.timeline-bar[data-tone="0"]{--event-bg:#e1eaff;--event-ink:#24477a;--event-edge:#abc1e9}
+.timeline-bar[data-tone="1"]{--event-bg:#fbe9af;--event-ink:#705018;--event-edge:#ddbf73}
+.timeline-bar[data-tone="2"]{--event-bg:#fde3ec;--event-ink:#8a3860;--event-edge:#e2a9bf}
+.timeline-bar[data-tone="3"]{--event-bg:#d9efe4;--event-ink:#286345;--event-edge:#a0cdb4}
+.timeline-bar[data-tone="4"]{--event-bg:#ede2fc;--event-ink:#663d91;--event-edge:#c5aee1}
+:root[data-theme="dark"] .timeline-bar[data-tone="0"]{--event-bg:#29466c;--event-ink:#d4e5ff;--event-edge:#4c6d9b}
+:root[data-theme="dark"] .timeline-bar[data-tone="1"]{--event-bg:#594727;--event-ink:#f8e4a6;--event-edge:#8c7341}
+:root[data-theme="dark"] .timeline-bar[data-tone="2"]{--event-bg:#57344a;--event-ink:#ffd1e8;--event-edge:#90617d}
+:root[data-theme="dark"] .timeline-bar[data-tone="3"]{--event-bg:#254e40;--event-ink:#c5f0da;--event-edge:#477e66}
+:root[data-theme="dark"] .timeline-bar[data-tone="4"]{--event-bg:#433659;--event-ink:#e7d6ff;--event-edge:#725e94}
+.timeline-empty{grid-column:1/-1;grid-row:2;color:var(--muted);font-size:13px;align-self:center;padding:0 12px}
+.timeline-hint{font-size:12px;color:var(--muted);margin:8px 0 0}
+.timeline-legend{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.timeline-legend .timeline-bar{height:25px;margin:0;cursor:default;padding:0 8px;font-size:11px}
+@media(max-width:600px){.timeline-grid{grid-template-columns:repeat(var(--days),minmax(88px,1fr));min-width:calc(var(--days) * 88px)}.timeline-hint{font-size:11px}}
 .cal-list-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:20px 0 10px}
 .cal-list-head h3{margin:0;font-size:16px}
 .cal-message{color:var(--muted);padding:14px 0;font-size:14px}
 #newsSection{scroll-margin-top:135px}
 #newsView,#marketSection,#calendarSection{scroll-margin-top:135px}
-@media(max-width:600px){.site-nav{gap:4px;padding-bottom:8px}.site-nav a{flex:1;padding:9px 5px;font-size:12px;gap:4px}.calendar-section{margin:20px 0 26px}.calendar-box{padding:10px}.cal-month-head h3{font-size:16px}.calendar-control{padding:7px 9px}.cal-cell{min-height:62px;padding:2px;gap:2px}.cal-daynum{width:19px;height:19px;font-size:11px}.cal-mini{font-size:9px;padding:2px}.cal-weekday{padding:6px 2px;font-size:11px}.cal-summary-grid{grid-template-columns:1fr}.calendar-head h2{font-size:18px}}
+@media(max-width:600px){.site-nav{gap:4px;padding-bottom:8px}.site-nav a{flex:1;padding:9px 5px;font-size:12px;gap:4px}.calendar-section{margin:20px 0 26px}.calendar-box{padding:10px}.cal-month-head h3{font-size:13px;overflow-wrap:anywhere}.calendar-control{padding:7px 9px}.cal-summary-grid{grid-template-columns:1fr}.calendar-head h2{font-size:18px}}
 </style>
 </head>
 <body>
@@ -221,12 +241,14 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
   <div class="calendar-box">
     <div id="calendarSummary">
       <div class="cal-list-head" style="margin-top:0"><h3>다가오는 7일</h3><span id="calSummaryCount" class="cal-status"></span></div>
-      <div id="calendarUpcoming" class="cal-summary-grid" aria-live="polite"><p class="cal-message">일정을 불러오는 중입니다.</p></div>
+      <div id="calendarUpcoming" aria-live="polite"><p class="cal-message">일정을 불러오는 중입니다.</p></div>
+      <p class="timeline-hint">좌우로 밀어 날짜를 확인하고, 일정 막대를 누르면 Notion에서 열립니다.</p>
     </div>
     <div id="calendarFull" hidden>
-      <div class="cal-month-head"><h3 id="calMonthLabel"></h3><div class="cal-controls"><button class="calendar-control" id="calPrev" type="button" aria-label="이전 달">‹</button><button class="calendar-control" id="calToday" type="button">오늘</button><button class="calendar-control" id="calNext" type="button" aria-label="다음 달">›</button></div></div>
-      <div class="cal-grid" id="calGrid" aria-label="월간 일정표"></div>
-      <div class="cal-list-head"><h3 id="calListTitle">이번 달 일정</h3><button class="calendar-control" id="calAll" type="button" hidden>한 달 전체</button></div>
+      <div class="cal-month-head"><h3 id="calMonthLabel"></h3><div class="cal-controls"><button class="calendar-control" id="calPrev" type="button" aria-label="이전 4주">‹</button><button class="calendar-control" id="calToday" type="button">오늘</button><button class="calendar-control" id="calNext" type="button" aria-label="다음 4주">›</button></div></div>
+      <div id="calGrid" aria-label="4주 일정 타임라인"></div>
+      <p class="timeline-hint">가로로 스크롤 · 날짜를 누르면 해당 날짜의 일정 목록을 확인할 수 있어요.</p>
+      <div class="cal-list-head"><h3 id="calListTitle">표시 기간 일정</h3><button class="calendar-control" id="calAll" type="button" hidden>전체 기간</button></div>
       <div id="calList" class="cal-summary-grid" aria-live="polite"></div>
     </div>
     <p id="calNote" class="cal-note">일정을 클릭하면 Notion 원본이 열립니다.</p>
@@ -286,7 +308,7 @@ main{padding-top:34px;padding-bottom:44px}.welcome{display:flex;align-items:flex
 </div>
 </div>
 </main>
-<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 5.0</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
+<footer><div class="wrap footer-inner"><span>OUR DAILY NEWS · AI 뉴스룸 5.1</span><span>AI 요약은 오류가 있을 수 있습니다. 중요한 정보는 원문에서 확인하세요.</span></div></footer>
 <div id="toast" class="toast" role="status" hidden></div>
 <noscript><div class="wrap notice">뉴스를 읽으려면 브라우저의 JavaScript를 활성화해 주세요.</div></noscript>
 <script>
@@ -669,12 +691,9 @@ document.querySelectorAll(".site-nav a,#calendarMore").forEach(a=>a.addEventList
 const isoDay=d=>d.toISOString().slice(0,10);
 const dayAt=s=>new Date(s+"T00:00:00Z");
 const addDays=(s,n)=>{const d=dayAt(s);d.setUTCDate(d.getUTCDate()+n);return isoDay(d)};
-const monthAt=s=>dayAt(s.slice(0,7)+"-01");
-const monthEnd=m=>isoDay(new Date(Date.UTC(m.getUTCFullYear(),m.getUTCMonth()+1,0)));
-const nextMonth=(m,n)=>new Date(Date.UTC(m.getUTCFullYear(),m.getUTCMonth()+n,1));
 const validDay=s=>typeof s==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(dayAt(s).getTime())&&isoDay(dayAt(s))===s;
 const validStamp=s=>typeof s==="string"&&validDay(s.slice(0,10))&&(s.length===10||(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+09:00$/.test(s)&&Number.isFinite(Date.parse(s))));
-const calendar={month:monthAt(kstDate()),selected:"",events:[],status:"loading",lo:"",hi:"",updated:""};
+const calendar={start:addDays(kstDate(),-3),selected:"",events:[],status:"loading",lo:"",hi:"",updated:""};
 const overlaps=(a,lo,hi)=>a.start.slice(0,10)<=hi&&a.end.slice(0,10)>=lo;
 const shortDate=s=>s.slice(5,10).replace("-","/")+(s.length>10?" "+s.slice(11,16):"");
 function eventDates(a){return shortDate(a.start)+(a.end!==a.start?" – "+shortDate(a.end):"")}
@@ -697,40 +716,81 @@ function renderCalCards(target,events,noEvents){
  if(!events.length){target.append(el("p","cal-message",noEvents));return}
  events.forEach(a=>target.append(calCard(a)));
 }
+const FULL_DAYS=28;
+const dayOffset=(a,b)=>Math.round((dayAt(b)-dayAt(a))/86400000);
+function tagTone(tag){
+ const preferred={"두기":0,"밍모":1,"데이트":2};
+ if(Object.hasOwn(preferred,tag))return preferred[tag];
+ return [...tag].reduce((n,c)=>(n*31+c.codePointAt(0))%5,0);
+}
+// Place overlapping events on different rows. Clip to the visible range.
+function timelineLayout(events,first,last){
+ const lanes=[],bars=[];
+ for(const a of events.filter(a=>overlaps(a,first,last)).sort((a,b)=>a.start.localeCompare(b.start)||a.end.localeCompare(b.end))){
+  const begin=a.start.slice(0,10)<first?first:a.start.slice(0,10);
+  const end=a.end.slice(0,10)>last?last:a.end.slice(0,10);
+  let lane=lanes.findIndex(lastEnd=>lastEnd<begin);
+  if(lane<0)lane=lanes.length;
+  lanes[lane]=end;
+  bars.push({a,lane,col:dayOffset(first,begin)+1,span:dayOffset(begin,end)+1});
+ }
+ return {bars,rows:Math.max(1,lanes.length)}
+}
+function renderTimeline(target,first,days,selectable){
+ const scrollLeft=target.querySelector(".timeline-scroll")?.scrollLeft||0;
+ target.replaceChildren();
+ if(calendar.status!=="ok"){target.append(el("p","cal-message",calMessage()));return}
+ const last=addDays(first,days-1),today=kstDate(),layout=timelineLayout(calendar.events,first,last);
+ const tags=[...new Set(layout.bars.map(b=>b.a.tag||"일정"))];
+ if(tags.length){
+  const legend=el("div","timeline-legend");for(const tag of tags){const item=el("span","timeline-bar",tag);item.dataset.tone=String(tagTone(tag));legend.append(item)}target.append(legend)
+ }
+ const scroller=el("div","timeline-scroll"),grid=el("div","timeline-grid");
+ scroller.tabIndex=0;scroller.setAttribute("aria-label","가로 일정 타임라인");
+ grid.style.setProperty("--days",String(days));
+ grid.style.setProperty("--lanes",String(layout.rows));
+ const weekdays=["일","월","화","수","목","금","토"];
+ for(let i=0;i<days;i++){
+  const d=addDays(first,i),w=dayAt(d).getUTCDay(),weekend=w===0||w===6,selected=selectable&&calendar.selected===d;
+  const className=(weekend?" weekend":"")+(d===today?" today":"");
+  const header=el(selectable?"button":"div","timeline-day"+className+(selected?" selected":""));
+  header.style.gridColumn=String(i+1);
+  header.append(el("strong","",shortDate(d)),el("small","",weekdays[w]+(d===today?" · 오늘":"")));
+  if(selectable){header.type="button";header.setAttribute("aria-label",d+" 일정 확인");header.setAttribute("aria-pressed",String(selected));header.onclick=()=>{calendar.selected=selected?"":d;renderCalendar()}}
+  const shade=el("div","timeline-shade"+className);shade.style.gridColumn=String(i+1);
+  grid.append(shade,header)
+ }
+ for(const {a,lane,col,span} of layout.bars){
+  const bar=el("a","timeline-bar"+(a.completed?" done":""));bar.dataset.tone=String(tagTone(a.tag||"일정"));
+  bar.style.gridColumn=col+" / span "+span;bar.style.gridRow=String(lane+2);
+  bar.href=a.url;bar.target="_blank";bar.rel="noopener noreferrer";
+  bar.title=(a.tag?a.tag+" · ":"")+a.title+" · "+eventDates(a)+(a.completed?" · 완료":"");
+  bar.setAttribute("aria-label",bar.title+" · Notion에서 열기");
+  bar.append(el("span","",(a.completed?"✓ ":"")+a.title));grid.append(bar)
+ }
+ if(!layout.bars.length)grid.append(el("p","timeline-empty",last<calendar.lo||first>calendar.hi?"공개 조회 기간 밖입니다.":"등록된 일정이 없습니다."));
+ scroller.append(grid);target.append(scroller);scroller.scrollLeft=scrollLeft
+}
 function renderCalendar(){
- const today=kstDate(),m=calendar.month,first=isoDay(m),last=monthEnd(m);
+ const today=kstDate(),first=calendar.start,last=addDays(first,FULL_DAYS-1);
  const upcoming=calendar.events.filter(a=>overlaps(a,today,addDays(today,6)));
  $id("calSummaryCount").textContent=calendar.status==="ok"?upcoming.length+"건":"";
- renderCalCards($id("calendarUpcoming"),upcoming,"앞으로 7일간 등록된 일정이 없습니다.");
- $id("calMonthLabel").textContent=m.getUTCFullYear()+"년 "+(m.getUTCMonth()+1)+"월";
+ renderTimeline($id("calendarUpcoming"),today,7,false);
+ $id("calMonthLabel").textContent=first+" ~ "+last;
  $id("calPrev").disabled=calendar.status==="ok"&&first<=calendar.lo;
  $id("calNext").disabled=calendar.status==="ok"&&last>=calendar.hi;
- const grid=$id("calGrid");grid.replaceChildren();
- ["일","월","화","수","목","금","토"].forEach(w=>grid.append(el("div","cal-weekday",w)));
- const gridStart=addDays(first,-m.getUTCDay());
- const cells=Math.ceil((m.getUTCDay()+Number(last.slice(-2)))/7)*7;
- for(let i=0;i<cells;i++){
-  const day=addDays(gridStart,i),items=calendar.events.filter(a=>overlaps(a,day,day));
-  const b=el("div","cal-cell"+(day.slice(0,7)!==first.slice(0,7)?" outside":"")+(day===today?" today":"")+(day===calendar.selected?" selected":""));
-  const dayButton=el("button","cal-daynum",String(Number(day.slice(-2))));dayButton.type="button";
-  dayButton.setAttribute("aria-label",day+" 일정 "+items.length+"건");dayButton.setAttribute("aria-pressed",String(day===calendar.selected));
-  dayButton.onclick=()=>{calendar.selected=calendar.selected===day?"":day;renderCalendar()};
-  b.append(dayButton);
-  items.slice(0,2).forEach(a=>{const link=el("a","cal-mini"+(a.completed?" done":""),a.title);link.href=a.url;link.target="_blank";link.rel="noopener noreferrer";link.title=a.title+" · "+eventDates(a);b.append(link)});
-  if(items.length>2){const more=el("button","cal-more calendar-control","+"+(items.length-2));more.type="button";more.onclick=()=>{calendar.selected=day;renderCalendar()};b.append(more)}
-  grid.append(b);
- }
+ renderTimeline($id("calGrid"),first,FULL_DAYS,true);
  const selected=calendar.selected,lo=selected||first,hi=selected||last;
- $id("calListTitle").textContent=selected?shortDate(selected)+" 일정":"이번 달 일정";
+ $id("calListTitle").textContent=selected?shortDate(selected)+" 일정":"표시 기간 일정";
  $id("calAll").hidden=!selected;
  const outside=calendar.status==="ok"&&(hi<calendar.lo||lo>calendar.hi);
  renderCalCards($id("calList"),calendar.events.filter(a=>overlaps(a,lo,hi)),outside?"공개 조회 기간 밖입니다.":"등록된 일정이 없습니다.");
  $id("calNote").textContent=calendar.status==="ok"?"갱신 "+formatUpdate(calendar.updated)+" · 공개 조회 기간 "+calendar.lo+" ~ "+calendar.hi+" · 일정 클릭 시 Notion에서 수정": "일정 클릭 시 Notion에서 수정할 수 있습니다.";
 }
-function moveMonth(n){calendar.month=nextMonth(calendar.month,n);calendar.selected="";renderCalendar()}
-$id("calPrev").onclick=()=>moveMonth(-1);
-$id("calNext").onclick=()=>moveMonth(1);
-$id("calToday").onclick=()=>{calendar.month=monthAt(kstDate());calendar.selected=kstDate();renderCalendar()};
+function moveWindow(n){calendar.start=addDays(calendar.start,n*FULL_DAYS);calendar.selected="";renderCalendar();const scroller=$id("calGrid").querySelector(".timeline-scroll");if(scroller)scroller.scrollLeft=0}
+$id("calPrev").onclick=()=>moveWindow(-1);
+$id("calNext").onclick=()=>moveWindow(1);
+$id("calToday").onclick=()=>{calendar.start=addDays(kstDate(),-3);calendar.selected="";renderCalendar();const scroller=$id("calGrid").querySelector(".timeline-scroll");if(scroller)scroller.scrollLeft=0};
 $id("calAll").onclick=()=>{calendar.selected="";renderCalendar()};
 async function loadCalendar(){
  renderCalendar();
