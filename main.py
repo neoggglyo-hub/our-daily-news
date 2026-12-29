@@ -36,7 +36,6 @@ MAX_API_CALLS = 30        # 재시도까지 포함한 Gemini 실제 호출 상�
 MAX_NEWS = 5              # 카테고리별 최대 신규 저장 수
 MIN_SCORE = 70           # 관련성이 높은 뉴스만 저장
 MIN_TITLE_SCORE = 75     # 제목 기반은 더 엄격하게 평가
-MIN_PRACTICE_SCORE = 80  # 오늘의 기사 실습 후보
 SIMILARITY_THRESHOLD = 0.85
 LOOKBACK_DAYS = 7
 RETENTION_DAYS = 14
@@ -147,7 +146,7 @@ REQUIRED = {
     "이름": "title", "링크": "url", "카테고리": "select",
     "날짜": "date", "AI 요약": "rich_text", "중요도": "number",
     "나에게 중요한 이유": "rich_text", "업무 적용 아이디어": "rich_text",
-    "실습 과제": "rich_text", "스크랩": "checkbox", "분석 방식": "select",
+    "스크랩": "checkbox", "분석 방식": "select",
 }
 # 기존 이름 앞뒤에 이모지를 붙인 경우 자동 인식.
 # 아래 별칭도 지원하되, 여러 속성이 일치하면 추측하지 않고 중단.
@@ -476,14 +475,12 @@ false이면 반드시 69점 이하. 각 배점 안에서 평가하고 합산한 
 summary: 두세 문장 이내로 공개 뉴스 핵심 요약, 회사 내부 정보나 개인정보 제외.
 reason: 개인의 업무/학습에 중요한 이유.
 idea: 영업기획 담당자가 적용할 구체적 행동, 필요한 입력 자료 및 확인할 지표를 한두 문장으로 제안한다. 해당 없으면 빈 문자열.
-practice: AI 실전 활용 또는 신기술의 본문에 기반한 실습 가능한 경우에만,
-초보자가 가상 데이터로 20분 안에 할 수 있는 기사 관련 과제 한 가지.
-필요한 구체적인 가상 데이터 예시, 사용할 도구, 따라할 단계(최대 3단계)와 검증 가능한 산출물/완료 기준을 간결히 제시한다.
-"조사해 보세요", "뉴스를 읽어 보세요"처럼 산출물이 없는 과제는 빈 문자열로 응답한다.
-실제 회사·고객 정보 또는 비밀키를 입력하라고 하지 않는다. 관련성이 없으면 빈 문자열.
-영어 학습 과제는 만들지 않는다. 모든 텍스트는 한국어로, 간결하게 작성한다.
+업무 적용 아이디어는 기사와 직접 관련된 내용만 제안한다.
+별도의 실습 과제, 학습 과제 또는 가상 데이터 시나리오는 생성하지 않는다.
+실제 회사·고객 정보 또는 비밀키를 입력하라고 하지 않는다.
+모든 텍스트는 한국어로, 간결하게 작성한다.
 다음 JSON 객체만 반환한다:
-{{"relevant":true,"selection_reason":"기사 내용에 근거한 관련성 판단","summary":"핵심 내용","score":75,"reason":"이유","idea":"적용 제안","practice":"실습 과제"}}
+{{"relevant":true,"selection_reason":"기사 내용에 근거한 관련성 판단","summary":"핵심 내용","score":75,"reason":"이유","idea":"적용 제안"}}
 """
     prompt += "\n기사 데이터: " + json.dumps(
         {"title": title, "category": category, "body": body},
@@ -510,7 +507,7 @@ practice: AI 실전 활용 또는 신기술의 본문에 기반한 실습 가능
         raise ValueError("AI 응답이 JSON 객체가 아님")
     if type(analysis.get("relevant")) is not bool:
         raise ValueError("AI 관련성 판단 누락")
-    for key in ("summary", "reason", "idea", "practice", "selection_reason"):
+    for key in ("summary", "reason", "idea", "selection_reason"):
         if not isinstance(analysis.get(key), str):
             raise ValueError(f"AI 분석 항목 오류: {key}")
     if not analysis["summary"].strip():
@@ -520,7 +517,6 @@ practice: AI 실전 활용 또는 신기술의 본문에 기반한 실습 가능
         raise ValueError("AI 중요도 점수 오류")
     if not body:
         analysis["score"] = min(score, 79)
-        analysis["practice"] = ""
     # 관련성 판단이 false이면 모델 점수가 높아도 저장하지 않음.
     if not analysis["relevant"] or not analysis["selection_reason"].strip():
         analysis["relevant"] = False
@@ -539,7 +535,6 @@ def add_to_notion(title, link, category, analysis, body):
         "중요도": {"number": analysis["score"]},
         "나에게 중요한 이유": notion_text(analysis["reason"]),
         "업무 적용 아이디어": notion_text(analysis["idea"]),
-        "실습 과제": notion_text(analysis["practice"]),
         "분석 방식": {"select": choose_option("분석 방식", mode, mode)},
         "스크랩": {"checkbox": False},
     }
@@ -813,7 +808,6 @@ BRIEFING_SECTIONS = (
     ("🤖 오늘 배울 AI 활용법", ("AI 신기술", "AI 실전 활용")),
 )
 BRIEFING_STATUS_LABEL = "☀️ 자동 생성 브리핑"
-PRACTICE_LABEL = "💻 오늘의 20분 실습"
 
 
 def briefing_parent_id(value):
@@ -916,39 +910,13 @@ def private_source(article, today):
     return parts
 
 
-# 좋은 관련 기사가 없는 날 사용할 독립적인 20분 실습. 실제 회사 정보 불필요.
-PRACTICE_ROTATION = (
-    ("AI로 매출 차이 설명하기", "가상 실적: A 목표 100/실적 92, B 목표 120/실적 138, C 목표 80/실적 72. ChatGPT에서 달성률과 편차를 계산하고, 수치와 해석을 분리한 보고서 초안을 생성. 계산기로 달성률 92%, 115%, 90%를 대조. 완료: 3행 표 + 핵심 원인 확인 질문 3개."),
-    ("엑셀 수식 검증", "엑셀에 가상 제품명·목표·실적 6행을 입력. AI에 IFERROR와 SUMIFS를 사용해 제품별 합계 및 목표 달성률 수식을 요청하고 적용. 목표가 0인 행도 넣어 오류 확인. 완료: 검증된 수식 2개와 입력/출력 예시."),
-    ("보고서 프롬프트 설계", "가상 데이터로 A지역 90→105, B지역 120→112, C지역 75→81을 입력. ChatGPT에 '사실/해석/추가 확인사항' 형식으로 주간 보고서 초안을 요청. 숫자를 직접 대조한 뒤 더 좋은 프롬프트를 저장. 완료: 검증된 프롬프트와 5줄 보고."),
-    ("CSV 데이터 품질 점검", "가상 CSV 8행을 만들고 빈 지역, 중복 주문번호, 음수 수량을 각각 하나씩 넣기. AI에 Python 또는 엑셀로 오류를 찾는 코드를 요청. 가상 데이터에서 테스트. 완료: 오류 목록과 정정 기준표."),
-    ("매출 예측 기준 만들기", "가상 월 매출 100, 120, 110, 130, 125, 135 사용. 최근 3개월 평균과 직전 월 기준을 비교할 수식/코드를 AI에 요청. 계산 결과의 오차를 비교. 완료: 두 기준의 계산표와 어떤 상황에 쓸지 한 문장."),
-    ("업무 자동화 흐름 설계", "가상 매주 반복하는 실적 파일 수신→집계→보고 업무를 5단계로 적기. AI에 입력/처리/검증/출력 자동화 흐름을 요청. 사람이 확인할 지점과 오류 시 예외를 표시. 완료: 단계별 흐름도와 검증 체크리스트."),
-    ("AI 답변 교차 검증", "가상 매출 10건으로 AI에게 합계·평균·최댓값과 근거를 요청. 엑셀에서 같은 값을 계산해 비교하고 잘못된 부분의 재요청 프롬프트 작성. 완료: 비교표와 수정 프롬프트."),
-    ("Power Query 기초", "가상 월별 매출 CSV 두 개(각 5행)를 준비. 이름이 같은 열과 다른 날짜 형식을 넣어 AI에 가져오기·형식 통일·추가 단계를 질문. 엑셀 Power Query로 따라 하기. 완료: 통합 10행 표, 두 원본 합계와 일치 여부."),
-    ("제약시장 기사 검토 틀", "가상의 제품 출시 공지를 3줄 작성. AI에 기사 사실/영업기획 영향 가설/확인해야 할 추가 자료를 분리하도록 요청. 실제 데이터가 없는 가설은 표시. 완료: 3열 검토표와 다음 확인 질문 3개."),
-    ("회의 액션 추출", "가상의 회의 메모 6줄(기한 미정 1개, 담당자 미정 1개)을 작성. AI에게 담당·기한·할 일·상태로 변환하되 모르는 항목은 미정으로 표시하도록 요청. 완료: 4열 액션표와 미정 항목 체크."),
-    ("API 응답 읽기", "가상 JSON에 제품 A/B, 매출, 날짜 2건을 입력. ChatGPT에게 Python json 모듈로 값을 읽고 합계 내는 최소 코드를 요청. 가상 데이터로 직접 실행하고 결과 확인. 완료: 동작하는 코드와 예상값/실측값."),
-    ("업무 문서 비교", "가상 보고서 버전 A와 B 각각 5문장 작성. 핵심 숫자 하나와 조건 하나만 변경. AI에게 변경 전후·영향·확인 필요한 항목을 표로 비교하도록 요청. 완료: 원문과 대조한 변경사항 표."),
-    ("데이터 시각화 선택", "가상의 3개 제품 6개월 매출을 표로 준비. AI에게 추세/제품 비교/구성비에 알맞은 차트와 이유를 요청. 엑셀에서 두 종류를 만들고 잘못된 축이 없는지 점검. 완료: 차트 2개와 선택 이유."),
-    ("재사용 가능한 업무 템플릿", "가상 주간 영업보고 양식의 필드를 목표·실적·달성률·이슈·조치로 정하기. AI와 빈 템플릿을 만들고 가상 제품 3개를 채워 검증. 완료: 실제 데이터 없이 재사용 가능한 템플릿 파일."),
-)
-
-
-def fallback_practice(today):
-    # 날짜에 따라 14개 기본 실습을 회전. 동일 날짜 재실행은 같은 과제.
-    day_index = datetime.fromisoformat(today).date().toordinal() % len(PRACTICE_ROTATION)
-    title, task = PRACTICE_ROTATION[day_index]
-    return brief_rich("\n기본 실습 · 기사 기반 아님\n" + title + "\n", bold=True) + brief_rich(task)
-
-
 def private_briefing_blocks(records, details, today, partial):
     now = datetime.now(KST).strftime("%Y-%m-%d %H:%M KST")
     count = sum(a["date"] == today for a in records)
     status = (
         f"\n{today} · 생성/갱신 {now}\n"
         f"오늘 수집·저장된 기사 {count}건 기준. 오늘 뉴스가 없는 분야는 최근 7일 참고 기사로 표시합니다. "
-        "뉴스는 기존 AI 분석에서 선별합니다. 실습은 오늘의 적합한 기사 또는 기본 실습으로 제공합니다."
+        "뉴스는 기존 AI 분석에서 선별합니다."
     )
     if partial:
         status += "\n이번 뉴스 수집이 완전히 완료되지 않았습니다. 기존 저장 뉴스도 포함합니다."
@@ -967,26 +935,6 @@ def private_briefing_blocks(records, details, today, partial):
                 content += brief_rich("\n적용 아이디어: ", bold=True) + brief_rich(idea)
         result.append(brief_block(label, content))
 
-    # 오늘의 고품질 본문 기반 AI 기사에서만 실습 선택. 어제 과제를 반복 추천하지 않음.
-    eligible = [
-        a for a in records
-        if a["date"] == today and a["analysis_mode"] == "본문 기반"
-        and a["score"] >= MIN_PRACTICE_SCORE
-        and brief_detail(details.get(id(a), {}).get("practice"))
-    ]
-    article = choose_brief_article(eligible, ("AI 실전 활용",))
-    if not article:
-        article = choose_brief_article(eligible, ("AI 신기술",))
-    if article:
-        task = brief_detail(details[id(article)]["practice"])
-        content = brief_rich(f"\n오늘 수집 · 관련 기사: {article['title']}\n")
-        content += brief_rich(task)
-        if canonical_url(article["url"]) and len(article["url"]) <= 1900:
-            content += brief_rich("\n관련 기사 원문", link=article["url"])
-    else:
-        content = fallback_practice(today)
-    content += brief_rich("\n가상 데이터만 사용하세요. 실제 회사·고객 정보는 입력하지 마세요.")
-    result.append(brief_block(PRACTICE_LABEL, content))
     return result
 
 
@@ -1050,7 +998,7 @@ def save_private_briefing(records, details, today, partial):
         generated = private_briefing_blocks(records, details, today, partial)
 
         # 상위 페이지의 기존 자동 브리핑만 교체합니다.
-        # 이전 날짜의 하위 페이지나 직접 작성한 실습 기록은 수정/삭제하지 않습니다.
+        # 이전 날짜의 하위 페이지나 직접 작성한 기록은 수정/삭제하지 않습니다.
         update_parent_preview(parent_id, parent_blocks, title, generated)
     except Exception as error:
         # 개인 내용, 링크, 토큰을 Actions 로그에 출력하지 않습니다.
@@ -1112,7 +1060,6 @@ def build_briefing(stats, stop_reason):
             private_details[id(record)] = {
                 "reason": text_value(page, "나에게 중요한 이유"),
                 "idea": text_value(page, "업무 적용 아이디어"),
-                "practice": text_value(page, "실습 과제"),
             }
     # 최신 뉴스 우선으로 동일 링크/제목 제거. 오늘의 TOP 5에는 점수 정렬 적용.
     records.sort(key=lambda a: (a["date"], a["score"], a["analysis_mode"] == "본문 기반"), reverse=True)
