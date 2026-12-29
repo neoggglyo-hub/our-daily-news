@@ -34,3 +34,13 @@
 .date-route{background:var(--green-soft);border-color:var(--green);color:var(--green2)}
 #dateMore{margin:0 auto 16px;display:block}
 #dateMore[hidden],#dateClearHome[hidden]{display:none}
+.date-course{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px;background:var(--bg)}
+.date-course>strong{font-size:14px}
+.date-course .date-btn{width:max-content;max-width:100%;min-height:30px;padding:5px 8px;display:inline-flex;align-items:center}
+.date-course .date-course-head{border-top:1px solid var(--line);padding-top:10px}
+.date-course-steps{list-style:none;margin:0;padding:0 0 0 8px;display:grid;gap:0}
+.date-course-steps li{border-left:2px solid var(--line);padding:0 0 12px 14px;position:relative;display:grid;gap:4px}
+.date-course-steps li::before{content:"";position:absolute;width:8px;height:8px;border:2px solid var(--green);border-radius:50%;top:4px;left:-5px;background:var(--surface)}
+.date-course-steps li:last-child{padding-bottom:0;border-color:transparent}
+.date-step-label{font-size:13px;font-weight:700;overflow-wrap:anywhere}
+.date-course .date-actions{border:0;padding:0;margin:0}

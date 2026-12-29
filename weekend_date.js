@@ -11,45 +11,62 @@ const str=(v,n=160)=>typeof v==="string"?v.slice(0,n):"";
 const validId=s=>typeof s==="string"&&/^[a-zA-Z0-9-]{1,64}$/.test(s);
 const link=(label,url)=>{const a=E("a","date-btn",label);a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a};
 let data=null,loaded=false,loading=false,limit=24;
-const homeKey="date-home-local-v1";
+// User-approved public road address; not a unit number or GPS tracking.
+const home={lat:37.6106603,lon:126.7027313,title:"인천 동화시로 157"};
 const validPoint=p=>p&&Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&p.lat>=33&&p.lat<=39&&p.lon>=124&&p.lon<=132;
-let home=null;
-try{const h=JSON.parse(localStorage.getItem(homeKey));if(validPoint(h))home=h}catch{}
 function distance(x){
- if(!home||!validPoint(x))return null;
+ if(!validPoint(x))return null;
  const rad=n=>n*Math.PI/180;
  const a=Math.sin(rad(x.lat-home.lat)/2)**2+Math.cos(rad(home.lat))*Math.cos(rad(x.lat))*Math.sin(rad(x.lon-home.lon)/2)**2;
  return 6371*2*Math.asin(Math.sqrt(Math.min(1,a)));
 }
-function homeStatus(note=""){
- $("dateHomeStatus").textContent=note||(home?"집 위치 등록 완료 · 자동차 길찾기 및 거리 추천 사용 중":"집 위치 미등록 · 위치가 있는 장소는 현재 위치에서 길찾기 가능");
- $("dateClearHome").hidden=!home;
-}
-$("dateSaveHome").onclick=()=>{
- if(!navigator.geolocation){homeStatus("이 브라우저는 현재 위치를 지원하지 않습니다.");return}
- $("dateSaveHome").disabled=true;homeStatus("현재 위치를 확인하고 있어요…");
- navigator.geolocation.getCurrentPosition(p=>{
-  $("dateSaveHome").disabled=false;
-  const h={lat:p.coords.latitude,lon:p.coords.longitude};
-  if(!validPoint(h)){homeStatus("국내 위치를 확인하지 못했어요.");return}
-  home=h;
-  let saved=true;
-  try{localStorage.setItem(homeKey,JSON.stringify(home))}catch{saved=false}
-  homeStatus(saved?"집 위치 등록 완료 · 이 브라우저에만 저장":"집 위치 등록 완료 · 이번 접속에만 사용");
-  render();
- },()=>{$("dateSaveHome").disabled=false;homeStatus("위치 확인 실패 · 브라우저 위치 권한을 허용하고 다시 시도하세요.")},{enableHighAccuracy:true,timeout:20000,maximumAge:0});
-};
-$("dateClearHome").onclick=()=>{home=null;try{localStorage.removeItem(homeKey)}catch{}homeStatus();render()};
-function route(x){
- const q=new URLSearchParams({dlat:String(x.lat),dlng:String(x.lon),dname:x.title,appname:location.origin+location.pathname});
- if(home){q.set("slat",String(home.lat));q.set("slng",String(home.lon));q.set("sname","집")}
- const a=E("a","date-btn date-route",home?"집 → 자동차 길찾기":"현재 위치 → 자동차 길찾기");
+function route(x,stops=[]){
+ const all=[x,...stops].filter(validPoint);
+ const last=all.at(-1);
+ if(!last)return null;
+ const q=new URLSearchParams({slat:String(home.lat),slng:String(home.lon),sname:home.title,
+   dlat:String(last.lat),dlng:String(last.lon),dname:last.title,appname:location.origin+location.pathname});
+ all.slice(0,-1).forEach((p,i)=>{q.set("v"+(i+1)+"lat",String(p.lat));q.set("v"+(i+1)+"lng",String(p.lon));q.set("v"+(i+1)+"name",p.title)});
+ const a=E("a","date-btn date-route",stops.length?"전체 코스 자동차 길찾기":"집 → 자동차 길찾기");
  a.href="nmap://route/car?"+q.toString();
  a.title="네이버 지도 앱 필요";
  return a;
 }
-homeStatus();
-
+function searchMap(title,label){
+ return link(label,"https://map.naver.com/p/search/"+encodeURIComponent(title));
+}
+const validStamp=s=>validDay(s)?s:"";
+function cleanNearby(x){
+ if(!Array.isArray(x))return [];
+ return x.filter(v=>v&&validPoint(v)&&str(v.title)&&["meal","cafe","food"].includes(v.kind)&&Number.isFinite(v.km)&&v.km>=0&&v.km<=3).slice(0,2).map(v=>({title:str(v.title,120),kind:v.kind,km:v.km,lat:v.lat,lon:v.lon,area:str(v.area)}));
+}
+function courseBlock(x){
+ const box=E("div","date-course");
+ box.append(E("strong","","주차 정보"));
+ const parking=x.parking?.availability||"주차 가능 여부 확인 필요";
+ const fee=x.parking?.fee||"주차비 확인 필요";
+ box.append(E("p","",parking),E("p","date-muted","주차비 · "+(x.parking?.fee?fee:"확인 필요")));
+ if(x.parking_checked)box.append(E("p","date-muted","관광공사 제공 자료 · 조회 "+x.parking_checked));
+ box.append(searchMap(x.title+" "+x.region+" 주차장","주변 주차장 검색 ↗"));
+ const heading=E("strong","date-course-head","추천 데이트 코스");
+ box.append(heading);
+ const steps=E("ol","date-course-steps");
+ const start=E("li");start.append(E("span","date-step-label","출발 · "+home.title));steps.append(start);
+ const main=E("li");main.append(E("span","date-step-label",x.title),E("p","date-muted","메인 장소 · "+x.category));steps.append(main);
+ for(const stop of x.nearby){
+   const item=E("li");
+   const kind=stop.kind==="meal"?"식사":stop.kind==="cafe"?"카페":"음식점 후보 · 메뉴 확인";
+   item.append(E("span","date-step-label",kind+" · "+stop.title),E("p","date-muted","메인 장소에서 직선 약 "+(stop.km<1?Math.round(stop.km*1000)+"m":stop.km.toFixed(1)+"km")));
+   item.append(searchMap(stop.title+" "+stop.area,"장소 지도 ↗"));steps.append(item);
+ }
+ box.append(steps);
+ const fallback=E("div","date-actions");
+ if(!x.nearby.some(y=>y.kind==="meal"||y.kind==="food")&&x.category!=="맛집·카페")fallback.append(searchMap(x.title+" "+x.region+" 맛집","주변 맛집 검색 ↗"));
+ if(!x.nearby.some(y=>y.kind==="cafe"))fallback.append(searchMap(x.title+" "+x.region+" 카페","주변 카페 검색 ↗"));
+ if(fallback.children.length)box.append(fallback);
+ box.append(E("p","date-muted",x.nearby_checked?"반경 3km 관광공사 수록 장소 · 조회 "+x.nearby_checked+" · 영업·메뉴 확인 필요":"주변 장소 정보 미확인 · 순차 갱신 또는 지도에서 검색"));
+ return box;
+}
 function score(x,selectedDay,budget){
  const wx=data?.weather?.[x.region]?.[selectedDay];
  let weather=15, reason="날씨 미확인 또는 실내외 미확인";
@@ -73,28 +90,30 @@ function weatherCards(days){
 }
 function cleanItem(x){
  if(!x||!validId(x.id)||!regions.includes(x.region)||!str(x.title))return null;
- return {id:x.id,region:x.region,title:str(x.title),category:str(x.category,32),setting:["indoor","outdoor","mixed"].includes(x.setting)?x.setting:"unknown",area:str(x.area),plan:str(x.plan),budget:Number.isFinite(x.budget)&&x.budget>=0?x.budget:null,start:validDay(x.start)?x.start:"",end:validDay(x.end)?x.end:"",tour_id:/^\d{1,20}$/.test(x.tour_id)?x.tour_id:"",source:str(x.source,50),reason:str(x.reason,240),lat:validPoint(x)?x.lat:null,lon:validPoint(x)?x.lon:null};
+ return {id:x.id,region:x.region,title:str(x.title),category:str(x.category,32),setting:["indoor","outdoor","mixed"].includes(x.setting)?x.setting:"unknown",area:str(x.area),plan:str(x.plan),budget:Number.isFinite(x.budget)&&x.budget>=0?x.budget:null,start:validDay(x.start)?x.start:"",end:validDay(x.end)?x.end:"",tour_id:/^\d{1,20}$/.test(x.tour_id)?x.tour_id:"",source:str(x.source,50),reason:str(x.reason,240),parking:x.parking&&typeof x.parking==="object"?{availability:str(x.parking.availability,400),fee:str(x.parking.fee,400)}:null,parking_checked:validStamp(x.parking_checked),nearby_checked:validStamp(x.nearby_checked),nearby:cleanNearby(x.nearby),lat:validPoint(x)?x.lat:null,lon:validPoint(x)?x.lon:null};
 }
 function render(){
  const days=weekend(today()),selectedDay=days[$("dateDay").value==="sun"?1:0];
  $("dateWeekend").textContent=days[0]+" (토) ~ "+days[1]+" (일)";
  const current=data?.weekend?.join()===days.join();
  $("dateStatus").textContent=loading?"데이터 불러오는 중…":!data?"데이터 파일 미확인 · 다음 사이트 갱신 후 확인":(!current?"지난 주 데이터 · 상시 후보만 표시":("갱신 "+str(data.updated_at,16).replace("T"," ")+" · 행사 "+regions.map(r=>r+" "+(data.events_status?.[r]||"미확인")).join(" / ")+(data.catalog_version===2?" · 상시 장소 "+(data.items||[]).filter(x=>!x.start).length+"개":"")));
+ $("dateCourseStatus").textContent=data?"주차 정보 조회 "+(data.course_status?.parking??0)+"개 · 주변 장소 조회 "+(data.course_status?.nearby??0)+"개 · 순차 갱신":"";
  weatherCards(days);
  const root=$("dateGrid"),budget=Number($("dateBudget").value),region=$("dateRegion").value,kind=$("dateKind").value,category=$("dateCategory").value;
  const rows=(data?.items||[]).map(cleanItem).filter(Boolean).filter(x=>{
   if(x.start&&(!x.end||x.start>selectedDay||x.end<selectedDay||!current))return false;
   if(region&&region!==x.region||kind&&kind!==x.setting||budget&&(x.budget===null||x.budget>budget)||category&&category!==x.category&&!(category==="문화"&&x.category==="전시"))return false;
   return true;
- }).map(x=>({x,s:score(x,selectedDay,budget)})).sort((a,b)=>b.s.value-a.s.value||(a.s.km??Infinity)-(b.s.km??Infinity)||a.x.title.localeCompare(b.x.title,"ko"));
+ }).map(x=>({x,s:score(x,selectedDay,budget)})).sort((a,b)=>b.s.value-a.s.value||b.x.nearby.length-a.x.nearby.length||(a.s.km??Infinity)-(b.s.km??Infinity)||a.x.title.localeCompare(b.x.title,"ko"));
  root.replaceChildren();$("dateCount").textContent=rows.length+"개";
  $("dateMore").hidden=rows.length<=limit;
  for(const {x,s} of rows.slice(0,limit)){
   const card=E("article","date-card");
   const top=E("div","date-topline");top.append(E("span","date-pill",x.region+" · "+x.category),E("strong","date-pill",s.value+"점"));card.append(top,E("h3","",x.title),E("p","date-muted",x.area+" · "+({indoor:"실내",outdoor:"야외",mixed:"혼합",unknown:"실내외 확인 필요"}[x.setting])),E("p","date-reason","추천 이유 · "+(x.reason||x.plan+"을 함께 즐기는 데이트 후보예요.")),E("p","",x.plan),E("p","",x.budget===null?"2인 비용 미확인":"2인 계획 예산 약 "+x.budget.toLocaleString("ko-KR")+"원"),E("p","date-muted",x.start?x.start+" ~ "+x.end:"상시 후보 · 운영일 확인 필요"),E("p","date-muted",s.reason+" · "+s.detail));
   if(s.km!==null)card.append(E("p","date-distance","집 기준 직선 약 "+(s.km<1?s.km.toFixed(1):Math.round(s.km))+"km"));
+  card.append(courseBlock(x));
   const actions=E("div","date-actions");
-  if(validPoint(x))actions.append(route(x));
+  if(validPoint(x)){actions.append(route(x));if(x.nearby.length)actions.append(route(x,x.nearby));}
   actions.append(link("네이버 지도 검색 ↗","https://map.naver.com/p/search/"+encodeURIComponent(x.title+" "+x.region)));
   if(x.tour_id)actions.append(link("관광공사 ↗","https://korean.visitkorea.or.kr/search/search_list.do?keyword="+encodeURIComponent(x.title)));
   card.append(actions);root.append(card)

@@ -3,6 +3,8 @@ import argparse
 import json
 import os
 import math
+import re
+from html import unescape
 import time
 import socket
 import xml.etree.ElementTree as ET
@@ -20,6 +22,13 @@ REGIONS = {"인천": (2, 37.4563, 126.7052), "서울": (1, 37.5665, 126.978), "�
 TOUR = "https://apis.data.go.kr/B551011/KorService2"
 TOUR_INTERVAL = 1.0
 TOUR_RETRY_DELAY = 3.0
+# User-approved road address, used only to prioritize nearby public places.
+HOME_POINT = {"lat":37.6106603,"lon":126.7027313}
+COURSE_LIMIT = 12             # maximum anchors enriched per scheduled run
+COURSE_CALL_LIMIT = 36        # no retries for supplemental calls
+COURSE_TIME_LIMIT = 85        # seconds; an in-flight request may finish afterwards
+COURSE_CACHE_DAYS = 14
+COURSE_RADIUS_M = 3000
 TOUR_ERROR_LABELS = {
     "01":"API 내부 처리 오류", "02":"DB 오류", "03":"데이터 없음",
     "04":"HTTP 오류", "05":"서비스 시간 초과", "10":"잘못된 요청 파라미터",
@@ -240,7 +249,7 @@ def events(region, sat, sun, key):
         out.append(dict(id="tour-"+ident,region=region,title=title,category="행사",setting="unknown",
              area=clean(x.get("addr1")),plan="행사 관람 · 근처 카페 · 식사",
              budget=None,source="한국관광공사 TourAPI",start=start,end=end,tour_id=ident,
-             reason=event_reason(title),**coords(x)))
+             reason=event_reason(title),place_type="15",**coords(x)))
     return out[:30], int(body.get("totalCount",0) or 0)>100
 
 def tour_items(endpoint,key,**params):
@@ -289,7 +298,152 @@ def seed_location(seed,key):
     matches=[x for x in rows if title_key(x.get("title","").split("(")[0])==needle and coords(x)]
     # Only use an unambiguous exact name; otherwise leave map search available.
     if len(matches)!=1: return {}
-    return coords(matches[0])
+    x=matches[0]
+    ident=clean(x.get("contentid"),32)
+    kind=clean(x.get("contenttypeid"),4)
+    result=coords(x)
+    if ident.isdigit() and kind in ("12","14","15","39"):
+        result.update(tour_id=ident,seed_type=kind)
+    return result
+
+def distance_km(a,b):
+    try:
+        la,lo,lb,lob=map(math.radians,(a["lat"],a["lon"],b["lat"],b["lon"]))
+        z=math.sin((lb-la)/2)**2+math.cos(la)*math.cos(lb)*math.sin((lob-lo)/2)**2
+        return 6371*2*math.asin(math.sqrt(min(1,max(0,z))))
+    except (KeyError,TypeError,ValueError):
+        return float("inf")
+
+def safe_text(value,n=400):
+    text=unescape(str(value or ""))
+    text=re.sub(r"<[^>]*>"," ",text)
+    text=clean(text,n)
+    return "" if text in ("-","정보 없음","정보없음","null","None") else text
+
+def parking_info(x,key,call):
+    kind=x.get("seed_type") or x.get("place_type") or ("15" if x.get("start") else "")
+    if kind not in ("12","14","15","39") or not str(x.get("tour_id","")).isdigit():
+        return None
+    rows=call(lambda:tour_items("detailIntro2",key,contentId=x["tour_id"],contentTypeId=kind))
+    intro=rows[0] if rows and isinstance(rows[0],dict) else {}
+    parking=safe_text(intro.get({"12":"parking","14":"parkingculture","15":"parking","39":"parkingfood"}[kind]))
+    fee=safe_text(intro.get("parkingfee") or intro.get("parkingfeefood"))
+    if not fee and parking and re.search(r"무료|유료|[0-9,]+\s*원",parking):
+        fee=parking
+    # Tourism and events often report rates only in repeatable information.
+    if not fee and kind in ("12","14","15"):
+        try:
+            info=call(lambda:tour_items("detailInfo2",key,contentId=x["tour_id"],contentTypeId=kind))
+        except Exception:
+            # Keep successfully fetched introduction even if optional fee lookup fails.
+            info=[]
+        for row in info:
+            name=safe_text(row.get("infoname"))
+            value=safe_text(row.get("infotext"))
+            if not value or "주차" not in name: continue
+            if "요금" in name or "비용" in name:
+                fee=fee or value
+            else:
+                parking=parking or value
+                if not fee and re.search(r"무료|유료|[0-9,]+\s*원",value): fee=value
+    return {"availability":parking,"fee":fee}
+
+def nearby_food(x,key,call):
+    rows=call(lambda:tour_items("locationBasedList2",key,contentTypeId=39,
+        mapX=x["lon"],mapY=x["lat"],radius=COURSE_RADIUS_M,numOfRows=100,pageNo=1,arrange="E"))
+    out=[]
+    seen=set()
+    for row in rows:
+        ident=clean(row.get("contentid"),32)
+        title=safe_text(row.get("title"),120)
+        point=coords(row)
+        if not ident.isdigit() or ident==str(x.get("tour_id")) or not title or not point: continue
+        if title_key(title)==title_key(x["title"]) or ident in seen: continue
+        km=distance_km(x,point)
+        # No faraway substitutions, even if the provider returns an outlier.
+        if not math.isfinite(km) or km>COURSE_RADIUS_M/1000: continue
+        seen.add(ident)
+        cat=clean(row.get("cat3"),20)
+        if cat=="A05020900" or any(w in title for w in ("카페","커피","베이커리","디저트","로스터리","coffee","Coffee","CAFE")):
+            group="cafe"
+        elif cat.startswith("A0502") or any(w in title for w in ("식당","한정식","국수","칼국수","갈비","고기","초밥","맛집","정식","레스토랑","돈까스","국밥","파스타")):
+            group="meal"
+        else:
+            group="food"
+        out.append(dict(title=title,tour_id=ident,area=safe_text(row.get("addr1"),160),
+                        kind=group,km=round(km,2),**point))
+    out.sort(key=lambda y:(y["km"],y["title"]))
+    meal=next((y for y in out if y["kind"]=="meal"),None) or next((y for y in out if y["kind"]=="food"),None)
+    cafe=next((y for y in out if y["kind"]=="cafe"),None)
+    # If the anchor is a restaurant/cafe itself, omit redundant same-kind stop.
+    if x.get("place_type")=="39":
+        is_cafe=any(w in x["title"] for w in ("카페","커피","베이커리","디저트"))
+        if is_cafe: cafe=None
+        else: meal=None
+    return [y for y in (meal,cafe) if y is not None]
+
+def fresh_stamp(value,today):
+    try: return 0 <= (today-date.fromisoformat(value)).days < COURSE_CACHE_DAYS
+    except (ValueError,TypeError): return False
+
+def enrich_courses(data,previous,today,key,blocked,last_call_finished):
+    """Gradually enrich cards in bounded batches. Old public results remain usable."""
+    old_by_id={str(x.get("tour_id") or x.get("id")):x for x in previous.get("items",[]) if isinstance(x,dict)}
+    for x in data["items"]:
+        old=old_by_id.get(str(x.get("tour_id") or x.get("id")),{})
+        # Match actual destination, not similarly named businesses.
+        if x.get("tour_id") and x.get("tour_id")!=old.get("tour_id"): continue
+        if distance_km(x,old)>0.1: continue
+        for field in ("parking","parking_checked","nearby","nearby_checked"):
+            if field in old: x[field]=old[field]
+    calls=0
+    start=time.monotonic()
+    def call(fn):
+        nonlocal calls,last_call_finished,blocked
+        if blocked or calls>=COURSE_CALL_LIMIT or time.monotonic()-start>=COURSE_TIME_LIMIT:
+            raise TourAPIError("추가정보 수집 한도 도달")
+        if last_call_finished is not None:
+            delay=TOUR_INTERVAL-(time.monotonic()-last_call_finished)
+            if delay>0: time.sleep(delay)
+        calls+=1
+        try:
+            return fn()
+        except Exception as exc:
+            err=safe_failure(exc)
+            if any(err.label.startswith("API 코드 "+code+" ") for code in ("20","22","23","29","30","31")) or err.retryable:
+                blocked=True
+            print("코스 추가정보 조회: "+err.label)
+            raise err
+        finally:
+            last_call_finished=time.monotonic()
+    # First existing curated spots, then nearest temporary events & other places.
+    candidates=[x for x in data["items"] if math.isfinite(distance_km(x,HOME_POINT))]
+    candidates.sort(key=lambda x:(0 if x.get("source")=="상시 후보" else 1 if x.get("start") else 2,distance_km(x,HOME_POINT)))
+    touched=0
+    if key and not blocked:
+        for x in candidates:
+            if touched>=COURSE_LIMIT or blocked or calls>=COURSE_CALL_LIMIT or time.monotonic()-start>=COURSE_TIME_LIMIT: break
+            need_parking=bool(x.get("tour_id")) and not fresh_stamp(x.get("parking_checked"),today)
+            need_nearby=not fresh_stamp(x.get("nearby_checked"),today)
+            if not (need_parking or need_nearby): continue
+            touched+=1
+            # Collect nearby first so a missing parking field doesn't block a whole course.
+            if need_nearby:
+                try:
+                    x["nearby"]=nearby_food(x,key,call)
+                    x["nearby_checked"]=today.isoformat()
+                except Exception: pass
+            if need_parking and not blocked:
+                try:
+                    value=parking_info(x,key,call)
+                    if value is not None:
+                        x["parking"]=value
+                        x["parking_checked"]=today.isoformat()
+                except Exception: pass
+    data["course_calls"]=calls
+    data["course_status"]={"nearby":sum(bool(x.get("nearby_checked")) for x in data["items"]),
+                           "parking":sum(bool(x.get("parking_checked")) for x in data["items"])}
+    print(f"코스 추가정보: {calls}회 / 주변 음식점 조회 {data['course_status']['nearby']}개 / 주차 조회 {data['course_status']['parking']}개")
 
 def collect(today, previous, offline=False):
     sat,sun=weekend(today)
@@ -384,12 +538,14 @@ def collect(today, previous, offline=False):
             old=next((x for x in old_items if x.get("id")==seed["id"]),{})
             if old.get("lat") is not None and old.get("lon") is not None:
                 seed.update(lat=old["lat"],lon=old["lon"])
-            elif same_week and old.get("location_checked"):
-                seed["location_checked"]=True
+            if old.get("tour_id") and old.get("seed_type"):
+                seed.update(tour_id=old["tour_id"],seed_type=old["seed_type"])
+            elif same_week and old.get("seed_detail_checked"):
+                seed["seed_detail_checked"]=True
             elif key and not blocked:
                 try:
                     seed.update(catalog_call(lambda: seed_location(seed,key)))
-                    seed["location_checked"]=True
+                    seed["seed_detail_checked"]=True
                 except Exception: pass
         for r in REGIONS:
             if r in wf:
@@ -402,15 +558,22 @@ def collect(today, previous, offline=False):
             else:
                 data["weather"][r]=previous.get("weather",{}).get(r,{})
                 print(f"{r} 날씨: 당일 캐시 {len(data['weather'][r])}일")
-    by_title={}
+    unique=[]
+    known_ids=set()
     for x in data["items"]:
-        k=(x["region"],title_key(x["title"]))
-        if k not in by_title: by_title[k]=x
-        elif not x.get("start") and not by_title[k].get("start") and x.get("lat") is not None:
-            by_title[k].setdefault("lat",x["lat"])
-            by_title[k].setdefault("lon",x["lon"])
-        elif x.get("start"): by_title[(x["region"],x["id"])]=x
-    data["items"]=list(by_title.values())
+        ident=x.get("tour_id") or x["id"]
+        if ident in known_ids: continue
+        duplicate=next((y for y in unique if not x.get("start") and not y.get("start")
+                        and x["region"]==y["region"] and title_key(x["title"])==title_key(y["title"])
+                        and distance_km(x,y)<=0.1),None)
+        if duplicate:
+            if not duplicate.get("tour_id") and x.get("tour_id"):
+                duplicate.update(tour_id=x["tour_id"],seed_type=x.get("place_type"))
+            continue
+        unique.append(x)
+        known_ids.add(ident)
+    data["items"]=unique
+    enrich_courses(data,previous,today,key,blocked,last_call_finished)
     event_count=sum(bool(x.get("start")) for x in data["items"])
     print(f"수집 결과: 상시 장소 {len(data['items'])-event_count}개 / 주말 행사 {event_count}개")
     return data
