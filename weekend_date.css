@@ -26,3 +26,11 @@
 @media(max-width:800px){.date-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.date-hero{padding:20px}.date-weather,.date-grid{grid-template-columns:1fr}.date-controls{grid-template-columns:repeat(2,minmax(0,1fr));padding:12px}.date-card,.date-weather article{padding:14px}}
 @media(max-width:560px){.header-navigation .site-nav{overflow-x:auto;scrollbar-width:thin}.header-navigation .site-nav a{flex:0 0 auto;padding:9px 8px}}
+.date-home{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:16px;display:grid;gap:8px}
+.date-home .date-actions{justify-content:flex-start}
+.date-home strong{font-size:15px}
+.date-reason{background:var(--green-soft);border-radius:10px;padding:10px;line-height:1.65;color:var(--text)}
+.date-card .date-distance{font-weight:700;color:var(--green2)}
+.date-route{background:var(--green-soft);border-color:var(--green);color:var(--green2)}
+#dateMore{margin:0 auto 16px;display:block}
+#dateMore[hidden],#dateClearHome[hidden]{display:none}

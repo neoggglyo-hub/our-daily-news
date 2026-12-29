@@ -248,7 +248,7 @@ button.timeline-day{cursor:pointer}
 }
 @media(max-width:360px){.header-navigation{gap:4px}.header-navigation .site-nav a{padding:8px 4px;font-size:11px}.anniv-arrow{width:22px}}
 </style>
-<link rel="stylesheet" href="./weekend_date.css">
+<link rel="stylesheet" href="./weekend_date.css?v=20261229-3">
 <style>
 #dateHistorySection[hidden]{display:none}
 #dateHistorySection{margin:4px 0 28px}
@@ -353,16 +353,23 @@ button.timeline-day{cursor:pointer}
 <section id="dateSection" hidden aria-labelledby="dateTitle">
  <div class="date-hero"><div><h1 id="dateTitle">데이트 추천장소 💗</h1><p id="dateWeekend"></p></div></div>
  <div class="date-weather" id="dateWeather" aria-label="주말 날씨"></div>
+ <div class="date-home">
+  <div><strong>집에서 자동차 길찾기</strong><p id="dateHomeStatus" class="date-muted" role="status"></p></div>
+  <div class="date-actions"><button id="dateSaveHome" class="date-btn" type="button">집에서 현재 위치 저장</button><button id="dateClearHome" class="date-btn" type="button" hidden>집 위치 삭제</button></div>
+  <p class="date-muted">집에 있을 때 한 번 저장하세요. 위치는 이 브라우저에만 보관되며, 길찾기를 누르면 네이버 지도 앱에 전달됩니다.</p>
+ </div>
  <div class="date-controls">
   <label>요일<select id="dateDay"><option value="sat">토요일</option><option value="sun">일요일</option></select></label>
   <label>지역<select id="dateRegion"><option value="">전체</option><option>인천</option><option>서울</option><option>경기</option></select></label>
   <label>2인 계획 예산<select id="dateBudget"><option value="0">전체 (미확인 포함)</option><option value="50000">5만원 이하</option><option value="100000">10만원 이하</option><option value="150000">15만원 이하</option></select></label>
+  <label>장소 유형<select id="dateCategory"><option value="">전체</option><option value="행사">기간 한정 행사</option><option value="문화">전시·문화</option><option value="산책">산책</option><option value="관광">관광</option><option value="맛집·카페">맛집·카페</option></select></label>
   <label>활동 유형<select id="dateKind"><option value="">전체</option><option value="indoor">실내</option><option value="outdoor">야외</option><option value="mixed">혼합</option></select></label>
  </div>
  <p id="dateStatus" class="date-muted" role="status"></p>
  <div class="date-topline"><h2>추천 데이트 코스</h2><span id="dateCount" class="date-muted"></span></div>
  <div id="dateGrid" class="date-grid" aria-live="polite"></div>
- <p class="date-muted">예산은 식사·카페·활동의 계획용 추정치(교통비 별도)이며 실제 가격이 아닙니다. 행사 요금과 운영일은 공식 안내를 확인하세요. 점수는 지역 우선순위(인천 중심), 날씨, 행사, 예산의 80점 기준을 100점 만점으로 환산합니다.</p>
+ <button type="button" id="dateMore" class="date-btn" hidden>추천 더 보기</button>
+ <p class="date-muted">예산은 식사·카페·활동의 계획용 추정치(교통비 별도)이며 실제 가격이 아닙니다. 행사 요금과 운영일은 공식 안내를 확인하세요. 점수는 날씨, 집과의 거리(미등록 시 지역), 행사, 예산 기준입니다. 거리는 직선거리이며 실제 자동차 이동 시간과 경로는 네이버 지도에서 확인하세요.</p>
  <p class="date-sources">출처: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo (CC BY 4.0)</a> · <a href="https://www.data.go.kr/data/15101578/openapi.do" target="_blank" rel="noopener noreferrer">한국관광공사 국문 관광정보 서비스</a>. 날씨는 지역 대표 지점 예보이며 경기 전역의 예보가 아닙니다.</p>
 </section>
 <section id="dateHistorySection" hidden aria-labelledby="dateHistoryTitle">
@@ -1047,7 +1054,7 @@ renderAnniversaries();
 
 showView(location.hash.slice(1));setTheme(state.theme);renderCategories();loadMarkets();load();loadCalendar();
 </script>
-<script src="./weekend_date.js?v=20261229-2"></script>
+<script src="./weekend_date.js?v=20261229-3"></script>
 <script src="./date_history.js?v=20261229-1"></script>
 </body>
 </html>

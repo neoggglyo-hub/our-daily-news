@@ -106,6 +106,36 @@ SEEDS = [
 ("gwacheon","경기","국립현대미술관 과천","전시","indoor","과천","미술관 관람 · 근처 카페 · 식사",75000),
 ("goyang","경기","일산호수공원","산책","outdoor","고양","호수 산책 · 근처 카페 · 식사",65000),
 ]
+SEED_REASONS = {
+    "songdo":"수변 산책과 도심 풍경을 함께 즐기고, 주변 식사나 카페를 이어가기 좋은 코스예요.",
+    "incheon-museum":"인천의 역사와 생활 문화를 실내에서 함께 살펴볼 수 있어 궂은 날에도 부담이 적어요.",
+    "openport":"근대 건축과 골목 풍경을 걸으며 구경하는 데이트로, 사진 찍기와 카페 방문을 함께 즐길 수 있어요.",
+    "seoul-museum":"역사·미술 유물을 함께 관람하고 감상을 나누기 좋은 실내 데이트예요.",
+    "seoul-forest":"숲길 산책과 성수동의 카페·식사를 한 번에 즐기기 좋은 조합이에요.",
+    "seoul-mmca":"현대미술 전시를 보고 서로의 감상을 나누거나 주변 도심을 산책할 수 있어요.",
+    "suwon":"성곽 경치를 걸으며 역사 여행을 즐기고 행궁동에서 식사와 카페를 이어갈 수 있어요.",
+    "paju":"예술 공간과 카페를 여유롭게 둘러보는 문화 데이트에 잘 어울려요.",
+    "gwacheon":"현대미술 관람을 중심으로 날씨에 덜 구애받는 데이트를 계획하기 좋아요.",
+    "goyang":"호수를 따라 걷고 대화를 나누며 여유를 보내기 좋은 야외 코스예요.",
+}
+PLACE_TYPES = {
+    "12": ("관광", "unknown", "관광지 관람 · 주변 산책 또는 휴식", "관광공사에 등록된 관광지예요. 새로운 동네나 명소를 함께 탐방하는 코스로 추천해요."),
+    "14": ("문화", "unknown", "문화시설 관람 · 근처 카페", "문화시설을 둘러보고 서로의 감상을 나누는 데이트 후보예요. 전시·운영 정보를 먼저 확인해 보세요."),
+    "39": ("맛집·카페", "unknown", "식사 또는 카페 · 가까운 산책 장소", "관광공사에 등록된 음식점으로, 식사나 카페를 중심으로 짧은 데이트를 구성할 수 있어요. 메뉴와 영업일은 확인이 필요해요."),
+}
+
+def coords(x):
+    try:
+        lat,lon=float(x.get("mapy")),float(x.get("mapx"))
+        if 33<=lat<=39 and 124<=lon<=132:
+            return {"lat":lat,"lon":lon}
+    except (TypeError, ValueError):
+        pass
+    return {}
+
+def title_key(s):
+    return "".join(c for c in str(s).lower() if c.isalnum())
+
 def weekend(today):
     sat = today + timedelta(days=-(1) if today.weekday()==6 else (5-today.weekday())%7)
     return sat, sat+timedelta(days=1)
@@ -154,7 +184,7 @@ def get_json(url, params=None):
 
 def seeds():
     return [dict(id=i,region=r,title=t,category=c,setting=s,area=a,plan=p,budget=b,
-                 source="상시 후보",start="",end="",tour_id="")
+                 source="상시 후보",start="",end="",tour_id="",reason=SEED_REASONS[i])
             for i,r,t,c,s,a,p,b in SEEDS]
 
 def weather(region, sat, sun):
@@ -170,6 +200,17 @@ def weather(region, sat, sun):
         if not all(type(v) in (int,float) and math.isfinite(v) for v in vals): continue
         out[d]=dict(code=int(vals[0]),high=vals[1],low=vals[2],rain=vals[3])
     return out
+
+def event_reason(title):
+    if any(w in title for w in ("미디어아트","전시","미술","갤러리")):
+        return "기간 한정 전시 행사예요. 함께 작품을 관람하고 감상을 나누는 데이트에 추천해요."
+    if any(w in title for w in ("빛축제","빛 축제","일루미네이션","야경","불빛")):
+        return "빛과 조명을 테마로 한 기간 한정 행사예요. 함께 야경과 사진을 즐기는 코스로 추천해요. 점등 시간을 확인하세요."
+    if any(w in title for w in ("공연","콘서트","음악회")):
+        return "기간 한정 공연 행사예요. 함께 공연을 감상하는 특별한 데이트 후보로, 예매 여부를 확인하세요."
+    if any(w in title for w in ("마켓","장터","플리마켓")):
+        return "기간 한정 마켓 행사예요. 작은 가게와 상품을 구경하며 함께 시간을 보내는 코스로 추천해요."
+    return "선택한 주말에 진행되는 기간 한정 행사예요. 관람 일정과 프로그램을 확인하고 함께 새로운 경험을 해보세요."
 
 def events(region, sat, sun, key):
     code=REGIONS[region][0]
@@ -198,34 +239,86 @@ def events(region, sat, sun, key):
         if not title: continue
         out.append(dict(id="tour-"+ident,region=region,title=title,category="행사",setting="unknown",
              area=clean(x.get("addr1")),plan="행사 관람 · 근처 카페 · 식사",
-             budget=None,source="한국관광공사 TourAPI",start=start,end=end,tour_id=ident))
+             budget=None,source="한국관광공사 TourAPI",start=start,end=end,tour_id=ident,
+             reason=event_reason(title),**coords(x)))
     return out[:30], int(body.get("totalCount",0) or 0)>100
+
+def tour_items(endpoint,key,**params):
+    raw=get_json(TOUR+"/"+endpoint,dict(serviceKey=unquote(key),MobileOS="ETC",
+        MobileApp="OurDailyNews",_type="json",**params))
+    code=gateway_json_code(raw)
+    if code=="03": return []
+    if code!="00": raise api_error(code)
+    body=raw["response"]["body"]
+    items=body.get("items") or {}
+    items=items.get("item",[]) if isinstance(items,dict) else []
+    return [items] if isinstance(items,dict) else items
+
+def places(region,kind,key,week_number):
+    category,setting,plan,reason=PLACE_TYPES[kind]
+    rows=tour_items("areaBasedList2",key,areaCode=REGIONS[region][0],contentTypeId=kind,
+                    numOfRows=100,pageNo=1,arrange="A")
+    out=[]
+    # Rotate through returned entries weekly instead of always choosing the first few.
+    if rows:
+        offset=(week_number*15)%len(rows)
+        rows=rows[offset:]+rows[:offset]
+    for x in rows:
+        ident,title=clean(x.get("contentid"),32),clean(x.get("title"),120)
+        if not ident.isdigit() or not title: continue
+        point=coords(x)
+        if not point: continue
+        c,st,p,r=category,setting,plan,reason
+        if kind=="12" and any(w in title for w in ("공원","수목원","둘레길","산책로","정원","호수","해변")):
+            c,st,p,r="산책","outdoor","산책 · 풍경 감상 · 근처 식사","야외 산책 장소로, 날씨가 좋은 날 풍경을 즐기며 대화하는 데이트에 어울려요."
+        if kind=="14" and any(w in title for w in ("박물관","미술관","전시관","기념관","갤러리")):
+            st="indoor"
+            r="박물관·전시 공간을 중심으로 함께 관람하고 감상을 나누는 코스예요. 운영일과 전시를 확인하세요."
+        if kind=="39" and (any(w in title for w in ("카페","커피","베이커리"))):
+            p="카페 · 대화 · 가까운 산책 장소"
+            r="카페나 디저트를 중심으로 여유롭게 대화하는 데이트 후보예요. 메뉴와 영업일을 확인하세요."
+        out.append(dict(id="tour-"+ident,region=region,title=title,category=c,setting=st,
+            area=clean(x.get("addr1")),plan=p,budget=None,source="한국관광공사 TourAPI",
+            start="",end="",tour_id=ident,reason=r,place_type=kind,**point))
+    return out[:15]
+
+def seed_location(seed,key):
+    rows=tour_items("searchKeyword2",key,areaCode=REGIONS[seed["region"]][0],
+        keyword=seed["title"],numOfRows=20,pageNo=1)
+    needle=title_key(seed["title"])
+    matches=[x for x in rows if title_key(x.get("title","").split("(")[0])==needle and coords(x)]
+    # Only use an unambiguous exact name; otherwise leave map search available.
+    if len(matches)!=1: return {}
+    return coords(matches[0])
 
 def collect(today, previous, offline=False):
     sat,sun=weekend(today)
     stamp=datetime.now(KST).isoformat(timespec="seconds")
     data=dict(version=1,date=today.isoformat(),updated_at=stamp,weekend=[sat.isoformat(),sun.isoformat()],
-              weather={},events_status={},items=seeds(),weather_source="Open-Meteo")
+              weather={},events_status={},places_status={},catalog_week=f"{today.isocalendar().year}-{today.isocalendar().week:02}",catalog_version=2,items=seeds(),weather_source="Open-Meteo")
     key=os.getenv("TOUR_API_KEY","").strip()
     if offline:
         data["events_status"]={r:"미설정" for r in REGIONS}; return data
     print(f"주말 행사 조회: {sat.isoformat()} ~ {sun.isoformat()} / "
           + ("TOUR_API_KEY 설정됨 (값 비공개)" if key else "TOUR_API_KEY 미설정"))
     same=previous.get("date")==data["date"] and previous.get("weekend")==data["weekend"]
+    new_cache=previous.get("catalog_version")==2
+    same_week=new_cache and previous.get("catalog_week")==data["catalog_week"]
     # Weather requests can run independently; all TourAPI calls are sequential.
     with ThreadPoolExecutor(max_workers=3) as pool:
         wf={r:pool.submit(weather,r,sat,sun) for r in REGIONS if not (same and previous.get("weather",{}).get(r))}
         last_call_finished=None
+        blocked=False
         for r in REGIONS:
             old_status=previous.get("events_status",{}).get(r)
-            if same and old_status in ("수집 완료","일부 수집"):
-                cached=[x for x in previous.get("items",[]) if x.get("region")==r and x.get("source")=="한국관광공사 TourAPI"]
+            if same and new_cache and old_status in ("수집 완료","일부 수집"):
+                cached=[x for x in previous.get("items",[]) if x.get("region")==r and x.get("source")=="한국관광공사 TourAPI" and x.get("start")]
                 data["events_status"][r]=old_status
                 data["items"].extend(cached)
                 print(f"{r} 관광 행사: 당일 캐시 {len(cached)}건 ({old_status})")
                 continue
-            if not key:
-                data["events_status"][r]="미설정"
+            if not key or blocked:
+                data["events_status"][r]="연결 실패" if blocked else "미설정"
                 print(f"{r} 관광 행사: 인증키 미설정")
                 continue
             for attempt in range(1,3):
@@ -242,6 +335,7 @@ def collect(today, previous, offline=False):
                 except Exception as exc:
                     error=safe_failure(exc)
                     print(f"{r} 관광 행사 API 수집 실패 [{attempt}/2]: {error.label}")
+                    if any(error.label.startswith("API 코드 "+c+" ") for c in ("20","22","29","30","31")): blocked=True
                     if not error.retryable or attempt==2:
                         data["events_status"][r]="연결 실패"
                         break
@@ -249,6 +343,54 @@ def collect(today, previous, offline=False):
                     time.sleep(TOUR_RETRY_DELAY)
                 finally:
                     last_call_finished=time.monotonic()
+        # Weekly catalog cache; no additional AI calls or new API keys.
+        def catalog_call(fn):
+            nonlocal last_call_finished, blocked
+            for attempt in range(2):
+                if last_call_finished is not None:
+                    delay=TOUR_INTERVAL-(time.monotonic()-last_call_finished)
+                    if delay>0: time.sleep(delay)
+                try:
+                    return fn()
+                except Exception as exc:
+                    error=safe_failure(exc)
+                    print("상시 장소 API: "+error.label)
+                    if any(error.label.startswith("API 코드 "+c+" ") for c in ("20","22","29","30","31")): blocked=True
+                    if not error.retryable or attempt: raise error
+                    time.sleep(TOUR_RETRY_DELAY)
+                finally:
+                    last_call_finished=time.monotonic()
+        old_items=previous.get("items",[])
+        for r in REGIONS:
+            for kind in PLACE_TYPES:
+                label=r+"-"+kind
+                old=[x for x in old_items if x.get("region")==r and x.get("place_type")==kind]
+                if same_week and previous.get("places_status",{}).get(label)=="수집 완료":
+                    data["items"].extend(old)
+                    data["places_status"][label]="수집 완료"
+                    continue
+                if key and not blocked:
+                    try:
+                        rows=catalog_call(lambda: places(r,kind,key,today.isocalendar().week))
+                        data["items"].extend(rows)
+                        data["places_status"][label]="수집 완료"
+                        print(f"{label} 상시 장소: {len(rows)}건")
+                        continue
+                    except Exception:
+                        pass
+                data["items"].extend(old)
+                data["places_status"][label]="이전 자료" if old else "미확인"
+        for seed in data["items"][:len(SEEDS)]:
+            old=next((x for x in old_items if x.get("id")==seed["id"]),{})
+            if old.get("lat") is not None and old.get("lon") is not None:
+                seed.update(lat=old["lat"],lon=old["lon"])
+            elif same_week and old.get("location_checked"):
+                seed["location_checked"]=True
+            elif key and not blocked:
+                try:
+                    seed.update(catalog_call(lambda: seed_location(seed,key)))
+                    seed["location_checked"]=True
+                except Exception: pass
         for r in REGIONS:
             if r in wf:
                 try:
@@ -260,9 +402,17 @@ def collect(today, previous, offline=False):
             else:
                 data["weather"][r]=previous.get("weather",{}).get(r,{})
                 print(f"{r} 날씨: 당일 캐시 {len(data['weather'][r])}일")
-    data["items"]=list({x["id"]:x for x in data["items"]}.values())
-    event_count=sum(x.get("source")=="한국관광공사 TourAPI" for x in data["items"])
-    print(f"수집 결과: 기본 장소 {len(SEEDS)}개 / 주말 행사 {event_count}개")
+    by_title={}
+    for x in data["items"]:
+        k=(x["region"],title_key(x["title"]))
+        if k not in by_title: by_title[k]=x
+        elif not x.get("start") and not by_title[k].get("start") and x.get("lat") is not None:
+            by_title[k].setdefault("lat",x["lat"])
+            by_title[k].setdefault("lon",x["lon"])
+        elif x.get("start"): by_title[(x["region"],x["id"])]=x
+    data["items"]=list(by_title.values())
+    event_count=sum(bool(x.get("start")) for x in data["items"])
+    print(f"수집 결과: 상시 장소 {len(data['items'])-event_count}개 / 주말 행사 {event_count}개")
     return data
 
 def main():
