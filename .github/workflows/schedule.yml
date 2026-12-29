@@ -29,6 +29,10 @@ on:
         required: false
       NOTION_CALENDAR_DATABASE_ID:
         required: false
+      NOTION_DATE_HISTORY_PAGE_ID:
+        required: false
+      NOTION_DATE_HISTORY_TOKEN:
+        required: false
 
 # 뉴스/시장 배포를 같은 그룹으로 직렬화합니다.
 concurrency:
@@ -218,6 +222,14 @@ jobs:
         run: |
           python -u date_data.py || python -u date_data.py --offline
 
+      - name: Notion 데이트 기록 읽기 전용 조회 (AI 미사용)
+        if: ${{ steps.plan.outputs.deploy_site == 'true' }}
+        env:
+          NOTION_CALENDAR_TOKEN: ${{ secrets.NOTION_CALENDAR_TOKEN }}
+          NOTION_DATE_HISTORY_PAGE_ID: ${{ secrets.NOTION_DATE_HISTORY_PAGE_ID }}
+          NOTION_DATE_HISTORY_TOKEN: ${{ secrets.NOTION_DATE_HISTORY_TOKEN }}
+        run: python -u date_history_data.py
+
       - name: 공개 사이트용 파일만 별도 준비
         if: ${{ steps.plan.outputs.deploy_site == 'true' }}
         run: |
@@ -276,7 +288,7 @@ jobs:
           target = Path("_site")
           target.mkdir(exist_ok=True)
           shutil.copyfile("index.html", target / "index.html")
-          for name in ("date_data.json", "weekend_date.js", "weekend_date.css"):
+          for name in ("date_data.json", "weekend_date.js", "weekend_date.css", "date_history.js"):
               shutil.copyfile(name, target / name)
           (target / "newsroom_data.json").write_text(
               json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -296,6 +308,15 @@ jobs:
           ] if calendar["status"] == "ok" else []
           (target / "calendar_data.json").write_text(
               json.dumps(safe_calendar, ensure_ascii=False, indent=2), encoding="utf-8")
+          # 데이트 기록은 지정된 연도별 페이지의 날짜/텍스트/Notion 링크만 공개.
+          history = json.loads(Path("date_history_data.json").read_text(encoding="utf-8"))
+          safe_history = {k: history[k] for k in ("version", "status", "updated_at", "years")}
+          safe_history["records"] = [
+              {k: record[k] for k in ("date", "text", "url")}
+              for record in history["records"]
+          ] if history["status"] in ("ok", "partial") else []
+          (target / "date_history_data.json").write_text(
+              json.dumps(safe_history, ensure_ascii=False, indent=2), encoding="utf-8")
           (target / ".nojekyll").touch()
           print(f"공개 사이트 준비 완료: 뉴스 {len(output['articles'])}건 / "
                 f"국내 관심 종목 {len(safe_watchlist)}개")
