@@ -248,7 +248,7 @@ button.timeline-day{cursor:pointer}
 }
 @media(max-width:360px){.header-navigation{gap:4px}.header-navigation .site-nav a{padding:8px 4px;font-size:11px}.anniv-arrow{width:22px}}
 </style>
-<link rel="stylesheet" href="./weekend_date.css?v=20261229-7">
+<link rel="stylesheet" href="./weekend_date.css?v=20261229-8">
 <style>
 #dateHistorySection[hidden]{display:none}
 #dateHistorySection{margin:4px 0 28px}
@@ -362,6 +362,7 @@ button.timeline-day{cursor:pointer}
  </div>
  <p id="dateStatus" class="date-muted" role="status"></p>
  <p id="dateCourseStatus" class="date-muted" role="status"></p>
+ <p id="dateLocalStatus" class="date-muted" role="status"></p>
  <div class="date-topline"><h2>추천 데이트 코스</h2><span id="dateCount" class="date-muted"></span></div>
  <div id="dateGrid" class="date-grid" aria-live="polite"></div>
  <button type="button" id="dateMore" class="date-btn" hidden>추천 더 보기</button>
@@ -1050,7 +1051,7 @@ renderAnniversaries();
 
 showView(location.hash.slice(1));setTheme(state.theme);renderCategories();loadMarkets();load();loadCalendar();
 </script>
-<script src="./weekend_date.js?v=20261229-7"></script>
+<script src="./weekend_date.js?v=20261229-8"></script>
 <script src="./date_history.js?v=20261229-1"></script>
 </body>
 </html>

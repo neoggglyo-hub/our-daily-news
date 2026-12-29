@@ -56,6 +56,8 @@ function cleanNearby(x){
  if(!Array.isArray(x))return [];
  return x.filter(v=>v&&validPoint(v)&&plainTitle(v.title)&&["meal","cafe","food"].includes(v.kind)&&Number.isFinite(v.km)&&v.km>=0&&v.km<=3).slice(0,2).map(v=>({title:str(v.title,120),kind:v.kind,km:v.km,lat:v.lat,lon:v.lon,area:str(v.area)}));
 }
+const mapAnchor=x=>[x.venue||x.title,x.region].join(" ");
+const publicSources=new Set(["https://www.data.go.kr/data/15013104/standard.do","https://www.data.go.kr/data/15013106/standard.do","https://www.culture.go.kr/portal/main/contents.do?menuNo=200155","https://festival.seoul.go.kr/festival/main/festivalView.do?festacode=983&hl=ko-KR"]);
 function courseBlock(x){
  const box=E("div","date-course");
  box.append(E("strong","","주차 정보"));
@@ -63,7 +65,7 @@ function courseBlock(x){
  const fee=x.parking?.fee||"주차비 확인 필요";
  box.append(E("p","",parking),E("p","date-muted","주차비 · "+(x.parking?.fee?fee:"확인 필요")));
  if(x.parking_checked)box.append(E("p","date-muted","관광공사 제공 자료 · 조회 "+x.parking_checked));
- box.append(searchMap(x.title+" "+x.region+" 주차장","주변 주차장 검색 ↗"));
+ box.append(searchMap(mapAnchor(x)+" 주차장","주변 주차장 검색 ↗"));
  const heading=E("strong","date-course-head","추천 데이트 코스");
  box.append(heading);
  const steps=E("ol","date-course-steps");
@@ -77,8 +79,8 @@ function courseBlock(x){
  }
  box.append(steps);
  const fallback=E("div","date-actions");
- if(!x.nearby.some(y=>y.kind==="meal"||y.kind==="food")&&x.category!=="맛집·카페")fallback.append(searchMap(x.title+" "+x.region+" 맛집","주변 맛집 검색 ↗"));
- if(!x.nearby.some(y=>y.kind==="cafe"))fallback.append(searchMap(x.title+" "+x.region+" 카페","주변 카페 검색 ↗"));
+ if(!x.nearby.some(y=>y.kind==="meal"||y.kind==="food")&&x.category!=="맛집·카페")fallback.append(searchMap(mapAnchor(x)+" 맛집","주변 맛집 검색 ↗"));
+ if(!x.nearby.some(y=>y.kind==="cafe"))fallback.append(searchMap(mapAnchor(x)+" 카페","주변 카페 검색 ↗"));
  if(fallback.children.length)box.append(fallback);
  box.append(E("p","date-muted",x.nearby_checked?"반경 3km 관광공사 수록 장소 · 조회 "+x.nearby_checked+" · 영업·메뉴 확인 필요":"주변 장소 정보 미확인 · 순차 갱신 또는 지도에서 검색"));
  return box;
@@ -111,7 +113,7 @@ function weatherCards(day,region){
 }
 function cleanItem(x){
  if(!x||!validId(x.id)||!regions.includes(x.region)||!plainTitle(x.title))return null;
- return {id:x.id,region:x.region,title:str(x.title),category:str(x.category,32),setting:["indoor","outdoor","mixed"].includes(x.setting)?x.setting:"unknown",area:str(x.area),plan:str(x.plan),budget:Number.isFinite(x.budget)&&x.budget>=0?x.budget:null,start:validDay(x.start)?x.start:"",end:validDay(x.end)?x.end:"",tour_id:/^\d{1,20}$/.test(x.tour_id)?x.tour_id:"",source:str(x.source,50),source_url:x.source_url==="https://festival.seoul.go.kr/festival/main/festivalView.do?festacode=983&hl=ko-KR"?x.source_url:"",reason:str(x.reason,240),parking:x.parking&&typeof x.parking==="object"?{availability:str(x.parking.availability,400),fee:str(x.parking.fee,400)}:null,parking_checked:validStamp(x.parking_checked),nearby_checked:validStamp(x.nearby_checked),nearby:cleanNearby(x.nearby),lat:validPoint(x)?x.lat:null,lon:validPoint(x)?x.lon:null};
+ return {id:x.id,region:x.region,title:str(x.title),category:str(x.category,32),setting:["indoor","outdoor","mixed"].includes(x.setting)?x.setting:"unknown",area:str(x.area),plan:str(x.plan),budget:Number.isFinite(x.budget)&&x.budget>=0?x.budget:null,start:validDay(x.start)?x.start:"",end:validDay(x.end)?x.end:"",tour_id:/^\d{1,20}$/.test(x.tour_id)?x.tour_id:"",source:str(x.source,50),source_url:publicSources.has(x.source_url)?x.source_url:"",venue:str(x.venue),agency:str(x.agency,100),event_genre:str(x.event_genre,60),admission:str(x.admission,100),sources:Array.isArray(x.sources)?x.sources.map(v=>str(v,50)).filter(Boolean).slice(0,5):[],local_feed:str(x.local_feed,40),reason:str(x.reason,240),parking:x.parking&&typeof x.parking==="object"?{availability:str(x.parking.availability,400),fee:str(x.parking.fee,400)}:null,parking_checked:validStamp(x.parking_checked),nearby_checked:validStamp(x.nearby_checked),nearby:cleanNearby(x.nearby),lat:validPoint(x)?x.lat:null,lon:validPoint(x)?x.lon:null};
 }
 function render(){
  const selectedDay=today();
@@ -122,6 +124,8 @@ function render(){
  $("dateStatus").textContent=loading?"데이터 불러오는 중…":!data?"데이터 파일 미확인 · 다음 사이트 갱신 후 확인":
  ("갱신 "+str(data.updated_at,16).replace("T"," ")+" · 전국 "+coverage.size+"/17개 시·도 수록 · 상시 장소 "+(data.items||[]).filter(x=>!x.start&&plainTitle(x.title)).length+"개 · 기간 한정 행사 "+eventCount+"개"+(eventCount===0?" (수집 결과 없음 · 실제 행사가 없다는 뜻은 아님)":""));
  $("dateCourseStatus").textContent=data?"주차 정보 조회 "+(data.course_status?.parking??0)+"개 · 주변 장소 조회 "+(data.course_status?.nearby??0)+"개 · 전국 목록 순차 갱신":"";
+ const sourceStatus=$("dateLocalStatus");
+ if(sourceStatus){const statuses=Object.values(data?.local_events_status||{});sourceStatus.textContent=statuses.length?"추가 공공 문화행사 "+(data.local_event_count??0)+"개 · "+statuses.filter(v=>["수집 완료","순차 수집","일부 수집"].includes(v)).length+"/"+statuses.length+"개 조회 완료"+(statuses.some(v=>!["수집 완료","순차 수집","일부 수집"].includes(v))?" · 일부 API 권한/연결 확인 필요":" · 순차 갱신"):"";}
  const root=$("dateGrid"),budget=Number($("dateBudget").value),region=$("dateRegion").value||"metro",kind=$("dateKind").value,category=$("dateCategory").value,sortBy=$("dateSort").value||"distance";
  weatherCards(selectedDay,region);
  const rows=(data?.items||[]).map(cleanItem).filter(Boolean).filter(x=>{
@@ -140,13 +144,18 @@ function render(){
  for(const {x,s} of rows.slice(0,limit)){
   const card=E("article","date-card");
   const top=E("div","date-topline");top.append(E("span","date-pill",x.region+" · "+x.category),E("strong","date-pill",s.value+"점"));card.append(top,E("h3","",x.title),E("p","date-muted",x.area+" · "+({indoor:"실내",outdoor:"야외",mixed:"혼합",unknown:"실내외 확인 필요"}[x.setting])),E("p","date-reason","추천 이유 · "+(x.reason||x.plan+"을 함께 즐기는 데이트 후보예요.")),E("p","",x.plan),E("p","",x.budget===null?"2인 비용 미확인":"2인 계획 예산 약 "+x.budget.toLocaleString("ko-KR")+"원"),E("p","date-muted",x.start?x.start+" ~ "+x.end:"상시 후보 · 운영일 확인 필요"),E("p","date-muted",s.reason+" · "+s.detail));
+  if(x.start){
+    if(x.event_genre||x.agency)card.append(E("p","date-muted",[x.event_genre,x.agency].filter(Boolean).join(" · ")));
+    if(x.admission)card.append(E("p","date-muted","관람료 · "+x.admission+" (식사·교통 별도)"));
+    if(x.source)card.append(E("p","date-muted","출처 · "+(x.sources.length?x.sources.join(" / "):x.source)));
+  }
   if(s.km!==null)card.append(E("p","date-distance","집 기준 직선 약 "+(s.km<1?s.km.toFixed(1):Math.round(s.km))+"km"));
   else card.append(E("p","date-muted","집 기준 거리 미확인"));
   card.append(courseBlock(x));
   const actions=E("div","date-actions");
   if(validPoint(x)){actions.append(route(x));if(x.nearby.length)actions.append(route(x,x.nearby));if(mobile){const web=webRoute(x,x.nearby);web.textContent="웹 길찾기 ↗";actions.append(web)}}
-  actions.append(link("네이버 지도 검색 ↗","https://map.naver.com/p/search/"+encodeURIComponent(x.title+" "+x.region)));
-  if(x.source_url)actions.append(link("공식 행사 안내 ↗",x.source_url));
+  actions.append(link("네이버 지도 검색 ↗","https://map.naver.com/p/search/"+encodeURIComponent(mapAnchor(x))));
+  if(x.source_url)actions.append(link(x.source_url.startsWith("https://festival.seoul.go.kr/")?"공식 행사 안내 ↗":"공공데이터 출처 ↗",x.source_url));
   if(x.tour_id)actions.append(link("관광공사 ↗","https://korean.visitkorea.or.kr/search/search_list.do?keyword="+encodeURIComponent(x.title)));
   card.append(actions);root.append(card)
  }
