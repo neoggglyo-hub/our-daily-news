@@ -23,6 +23,8 @@ on:
         required: true
       ECOS_API_KEY:
         required: false
+      TOUR_API_KEY:
+        required: false
       NOTION_CALENDAR_TOKEN:
         required: false
       NOTION_CALENDAR_DATABASE_ID:
@@ -208,6 +210,14 @@ jobs:
           NOTION_CALENDAR_DATABASE_ID: ${{ secrets.NOTION_CALENDAR_DATABASE_ID }}
         run: python -u calendar_data.py
 
+      - name: 주말 데이트 데이터 수집 (AI 미사용)
+        if: ${{ steps.plan.outputs.deploy_site == 'true' }}
+        env:
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
+          TOUR_API_KEY: ${{ secrets.TOUR_API_KEY }}
+        run: |
+          python -u date_data.py || python -u date_data.py --offline
+
       - name: 공개 사이트용 파일만 별도 준비
         if: ${{ steps.plan.outputs.deploy_site == 'true' }}
         run: |
@@ -266,6 +276,8 @@ jobs:
           target = Path("_site")
           target.mkdir(exist_ok=True)
           shutil.copyfile("index.html", target / "index.html")
+          for name in ("date_data.json", "weekend_date.js", "weekend_date.css"):
+              shutil.copyfile(name, target / name)
           (target / "newsroom_data.json").write_text(
               json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
           (target / "market_data.json").write_text(
