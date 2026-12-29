@@ -266,7 +266,7 @@ button.timeline-day{cursor:pointer}
     <a href="#markets">📈 시장지표</a>
     <a href="#news">📰 뉴스</a>
     <a href="#calendar">🗓️ 일정표</a>
-    <a href="#date">💗 주말 데이트</a>
+    <a href="#date">💗 데이트 추천장소</a>
   </nav>
   <div class="anniv-rail" aria-label="우리의 기념일">
     <button id="annivPrev" class="anniv-arrow" type="button" aria-label="이전 기념일 보기" aria-controls="annivStrip">‹</button>
@@ -332,21 +332,18 @@ button.timeline-day{cursor:pointer}
   </section>
 </section>
 <section id="dateSection" hidden aria-labelledby="dateTitle">
- <div class="date-hero"><div><h1 id="dateTitle">이번 주말, 어디 갈까? 💗</h1><p id="dateWeekend"></p></div><label>사용자 <select id="dateRole" class="select"><option value="me">나</option><option value="wife">와이프</option></select></label></div>
+ <div class="date-hero"><div><h1 id="dateTitle">데이트 추천장소 💗</h1><p id="dateWeekend"></p></div></div>
  <div class="date-weather" id="dateWeather" aria-label="주말 날씨"></div>
  <div class="date-controls">
   <label>요일<select id="dateDay"><option value="sat">토요일</option><option value="sun">일요일</option></select></label>
   <label>지역<select id="dateRegion"><option value="">전체</option><option>인천</option><option>서울</option><option>경기</option></select></label>
   <label>2인 계획 예산<select id="dateBudget"><option value="0">전체 (미확인 포함)</option><option value="50000">5만원 이하</option><option value="100000">10만원 이하</option><option value="150000">15만원 이하</option></select></label>
   <label>활동 유형<select id="dateKind"><option value="">전체</option><option value="indoor">실내</option><option value="outdoor">야외</option><option value="mixed">혼합</option></select></label>
-  <label>관심·방문<select id="dateOnly"><option value="">전체</option><option value="liked">관심 후보</option><option value="both">두 사람 모두 관심</option><option value="new">미방문</option></select></label>
  </div>
  <p id="dateStatus" class="date-muted" role="status"></p>
  <div class="date-topline"><h2>추천 데이트 코스</h2><span id="dateCount" class="date-muted"></span></div>
  <div id="dateGrid" class="date-grid" aria-live="polite"></div>
- <p class="date-muted">예산은 식사·카페·활동의 계획용 추정치(교통비 별도)이며 실제 가격이 아닙니다. 행사 요금과 운영일은 공식 안내를 확인하세요. 점수는 지역 우선순위(인천 중심), 날씨, 행사, 예산, 관심, 미방문을 반영합니다.</p>
- <details class="date-share"><summary>부부 관심·방문 기록 공유</summary><p class="date-muted">현재 기기에서 본인의 역할을 선택해 좋아요를 누르세요. 기록은 각 브라우저에 저장되며 자동 동기화하지 않습니다. 공유 코드를 서로 주고받아 합치면 두 사람의 관심 장소와 방문 기록이 반영됩니다. 공개 사이트나 서버에는 전송되지 않습니다.</p><textarea id="dateShareCode" aria-label="관심 장소 공유 코드" placeholder="공유 코드를 만들거나 상대가 보낸 코드를 붙여넣으세요."></textarea><div class="date-actions"><button type="button" class="date-btn" id="dateExport">내 기록 복사</button><button type="button" class="date-btn" id="dateImport">받은 기록 합치기</button></div><p id="dateFeedback" role="status" class="date-muted"></p></details>
- <details class="date-share"><summary>방문 이력 (<span id="dateHistoryCount">0개</span>)</summary><div id="dateHistory" class="date-history"></div></details>
+ <p class="date-muted">예산은 식사·카페·활동의 계획용 추정치(교통비 별도)이며 실제 가격이 아닙니다. 행사 요금과 운영일은 공식 안내를 확인하세요. 점수는 지역 우선순위(인천 중심), 날씨, 행사, 예산의 80점 기준을 100점 만점으로 환산합니다.</p>
  <p class="date-sources">출처: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo (CC BY 4.0)</a> · <a href="https://www.data.go.kr/data/15101578/openapi.do" target="_blank" rel="noopener noreferrer">한국관광공사 국문 관광정보 서비스</a>. 날씨는 지역 대표 지점 예보이며 경기 전역의 예보가 아닙니다.</p>
 </section>
 <div id="newsView">
@@ -1017,6 +1014,6 @@ renderAnniversaries();
 
 showView(location.hash.slice(1));setTheme(state.theme);renderCategories();loadMarkets();load();loadCalendar();
 </script>
-<script src="./weekend_date.js"></script>
+<script src="./weekend_date.js?v=20261229-2"></script>
 </body>
 </html>
