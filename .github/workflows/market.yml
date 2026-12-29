@@ -2,6 +2,9 @@ name: Market Data (4.4)
 
 on:
   schedule:
+    # 매일 한국시간 오전 8시 17분 (UTC 전날 23:17)
+    # 전날 자료가 공식 API에 제공된 경우 갱신, 미제공 시 기존 종가 유지.
+    - cron: '17 23 * * *'
     # 월~금 한국시간 오후 2시 17분 (UTC 05:17)
     - cron: '17 5 * * 1-5'
   workflow_dispatch:
@@ -24,3 +27,4 @@ jobs:
       ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
       NOTION_CALENDAR_TOKEN: ${{ secrets.NOTION_CALENDAR_TOKEN }}
       NOTION_CALENDAR_DATABASE_ID: ${{ secrets.NOTION_CALENDAR_DATABASE_ID }}
+      TOUR_API_KEY: ${{ secrets.TOUR_API_KEY }}
