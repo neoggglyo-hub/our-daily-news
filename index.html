@@ -249,6 +249,24 @@ button.timeline-day{cursor:pointer}
 @media(max-width:360px){.header-navigation{gap:4px}.header-navigation .site-nav a{padding:8px 4px;font-size:11px}.anniv-arrow{width:22px}}
 </style>
 <link rel="stylesheet" href="./weekend_date.css">
+<style>
+#dateHistorySection[hidden]{display:none}
+#dateHistorySection{margin:4px 0 28px}
+.dh-controls{display:grid;grid-template-columns:1fr 1fr minmax(180px,2fr);gap:10px;margin:0 0 14px}
+.dh-controls label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
+.dh-controls select,.dh-controls input{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;min-height:42px;padding:7px 10px;font:inherit}
+.dh-month{margin:16px 0 24px}
+.dh-month h3{display:flex;justify-content:space-between;align-items:center;font-size:18px;margin:0 0 8px}
+.dh-month h3 span{font-size:12px;font-weight:600;color:var(--muted)}
+.dh-entry{display:grid;grid-template-columns:70px minmax(0,1fr) auto;align-items:center;gap:12px;padding:13px 12px;border-bottom:1px solid var(--line);color:var(--text);text-decoration:none}
+.dh-entry:last-child{border-bottom:0}
+.dh-entry:hover,.dh-entry:focus-visible{background:var(--green-soft);outline:2px solid var(--green2);outline-offset:-2px;border-radius:10px}
+.dh-day{font-weight:800;color:var(--green2);font-variant-numeric:tabular-nums}
+.dh-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;font-size:15px}
+.dh-link{font-size:12px;color:var(--muted);white-space:nowrap}
+.dh-status{color:var(--muted);font-size:13px;margin:5px 0 12px}
+@media(max-width:560px){.dh-controls{grid-template-columns:1fr 1fr}.dh-controls label:last-child{grid-column:1/-1}.dh-entry{grid-template-columns:55px minmax(0,1fr) auto;gap:8px;padding:12px 5px}.dh-text{font-size:14px}.dh-link{font-size:11px}}
+</style>
 </head>
 <body>
 <header class="site-header">
@@ -267,6 +285,7 @@ button.timeline-day{cursor:pointer}
     <a href="#news">📰 뉴스</a>
     <a href="#calendar">🗓️ 일정표</a>
     <a href="#date">💗 데이트 추천장소</a>
+    <a href="#date-history">💑 데이트 기록</a>
   </nav>
   <div class="anniv-rail" aria-label="우리의 기념일">
     <button id="annivPrev" class="anniv-arrow" type="button" aria-label="이전 기념일 보기" aria-controls="annivStrip">‹</button>
@@ -345,6 +364,19 @@ button.timeline-day{cursor:pointer}
  <div id="dateGrid" class="date-grid" aria-live="polite"></div>
  <p class="date-muted">예산은 식사·카페·활동의 계획용 추정치(교통비 별도)이며 실제 가격이 아닙니다. 행사 요금과 운영일은 공식 안내를 확인하세요. 점수는 지역 우선순위(인천 중심), 날씨, 행사, 예산의 80점 기준을 100점 만점으로 환산합니다.</p>
  <p class="date-sources">출처: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo (CC BY 4.0)</a> · <a href="https://www.data.go.kr/data/15101578/openapi.do" target="_blank" rel="noopener noreferrer">한국관광공사 국문 관광정보 서비스</a>. 날씨는 지역 대표 지점 예보이며 경기 전역의 예보가 아닙니다.</p>
+</section>
+<section id="dateHistorySection" hidden aria-labelledby="dateHistoryTitle">
+ <div class="date-hero"><div><h1 id="dateHistoryTitle">우리의 데이트 기록 💑</h1><p>연도별로 기록한 추억 · 클릭하면 Notion 원본이 열립니다.</p></div></div>
+ <div class="calendar-box">
+  <div class="dh-controls">
+   <label>연도<select id="dhYear"><option value="">연도를 불러오는 중</option></select></label>
+   <label>월<select id="dhMonth"><option value="">전체</option><option value="01">1월</option><option value="02">2월</option><option value="03">3월</option><option value="04">4월</option><option value="05">5월</option><option value="06">6월</option><option value="07">7월</option><option value="08">8월</option><option value="09">9월</option><option value="10">10월</option><option value="11">11월</option><option value="12">12월</option></select></label>
+   <label>검색<input type="search" id="dhSearch" placeholder="장소명, 추억 검색" autocomplete="off"></label>
+  </div>
+  <p id="dhStatus" class="dh-status" role="status">기록을 불러오는 중입니다.</p>
+  <div class="cal-list-head"><h3>데이트 기록</h3><span id="dhCount" class="cal-status"></span></div>
+  <div id="dhList" aria-live="polite"></div>
+ </div>
 </section>
 <div id="newsView">
 <section class="welcome">
@@ -760,11 +792,12 @@ $id("homeLink").onclick=e=>{e.preventDefault();navigateView("summary",false);sta
 for(const id of ["period","sort","minScore","bodyOnly","unreadOnly"])$id(id).addEventListener("change",renderFeed);
 $id("searchInput").addEventListener("input",renderFeed);
 // 5.0: URL 해시로 화면 전환. 기존 뉴스/시장 데이터와 상태는 유지.
-const views=new Set(["summary","markets","news","calendar","date"]);
+const views=new Set(["summary","markets","news","calendar","date","date-history"]);
 let activeView="summary";
 function showView(view){
  activeView=views.has(view)?view:"summary";
  $id("dateSection").hidden=activeView!=="date";
+ $id("dateHistorySection").hidden=activeView!=="date-history";
  $id("marketSection").hidden=!["summary","markets"].includes(activeView);
  $id("newsView").hidden=!["summary","news"].includes(activeView);
  $id("calendarSection").hidden=!["summary","calendar"].includes(activeView);
@@ -1015,5 +1048,6 @@ renderAnniversaries();
 showView(location.hash.slice(1));setTheme(state.theme);renderCategories();loadMarkets();load();loadCalendar();
 </script>
 <script src="./weekend_date.js?v=20261229-2"></script>
+<script src="./date_history.js?v=20261229-1"></script>
 </body>
 </html>
