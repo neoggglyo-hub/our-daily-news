@@ -2,8 +2,11 @@ name: Daily News to Notion
 
 on:
   schedule:
-    # 매일 한국 시간 오전 4시 17분 (UTC 전날 19:17)
-    - cron: '17 19 * * *'
+    # 매일 한국 시간 오전 3시 17분 (UTC 전날 18:17)
+    - cron: '17 18 * * *'
+    # 예비 실행: 한국 시간 오전 6:37, 오전 8:37. 오늘 뉴스가 없을 때만 실행.
+    - cron: '37 21 * * *'
+    - cron: '37 23 * * *'
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -38,6 +41,8 @@ jobs:
     name: 뉴스 및 시장지표 사이트 준비
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      deploy_site: ${{ steps.plan.outputs.deploy_site }}
     permissions:
       contents: read
       pages: read
@@ -54,16 +59,78 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: 오늘 뉴스 갱신 여부 확인
+        id: plan
+        env:
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
+          MARKET_ONLY: ${{ inputs.market_only == true }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from datetime import datetime
+          from urllib.parse import urlsplit
+          from urllib.request import Request, urlopen
+          from zoneinfo import ZoneInfo
+
+          kst = ZoneInfo("Asia/Seoul")
+          today = datetime.now(kst).date()
+          run_news, deploy_site = True, True
+
+          if os.environ["MARKET_ONLY"].lower() == "true":
+              run_news = False
+              print("시장지표·일정표 전용 실행: 뉴스 분석 생략")
+          elif os.environ["EVENT_NAME"] == "schedule":
+              # 정규·예비 자동 실행 모두 확인합니다. 늦게 도착한 정규 실행도 중복 방지.
+              base = os.environ["PAGES_BASE_URL"].rstrip("/")
+              try:
+                  if urlsplit(base).scheme != "https":
+                      raise ValueError("HTTPS 사이트 주소 필요")
+                  url = base + "/newsroom_data.json?check=" + os.environ["GITHUB_RUN_ID"]
+                  request = Request(url, headers={"Cache-Control": "no-cache", "Pragma": "no-cache"})
+                  with urlopen(request, timeout=15) as response:
+                      if urlsplit(response.geturl()).scheme != "https":
+                          raise ValueError("HTTPS 응답 필요")
+                      raw = response.read(10_000_001)
+                  if len(raw) > 10_000_000:
+                      raise ValueError("뉴스 파일 용량 초과")
+                  data = json.loads(raw)
+                  updated = datetime.fromisoformat(data["updated_at"])
+                  is_today = (
+                      isinstance(data["articles"], list)
+                      and updated.tzinfo is not None
+                      and data["date"] == today.isoformat()
+                      and updated.astimezone(kst).date() == today
+                      and data["run"]["rss_unavailable"] is False
+                  )
+                  if is_today:
+                      # 일부 실패/할당량 제한이 있어도 수집 결과가 공개되었다면
+                      # 예비 실행에서 Gemini를 반복 호출하지 않습니다.
+                      run_news, deploy_site = False, False
+                      print("오늘 뉴스가 이미 공개되었습니다. 자동 중복 실행 생략.")
+                  else:
+                      print("오늘 갱신되지 않았거나 모든 RSS 수집이 실패했습니다. 뉴스 실행.")
+              except Exception as exc:
+                  print(f"공개 뉴스 확인 실패 ({type(exc).__name__}). 안전하게 뉴스 실행.")
+          else:
+              print("수동 실행: 뉴스 강제 갱신")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"run_news={str(run_news).lower()}", file=output)
+              print(f"deploy_site={str(deploy_site).lower()}", file=output)
+          PY
+
       - name: 시장지표용 패키지 설치
-        if: ${{ inputs.market_only == true }}
+        if: ${{ steps.plan.outputs.deploy_site == 'true' && steps.plan.outputs.run_news == 'false' }}
         run: pip install requests
 
       - name: 뉴스봇용 패키지 설치
-        if: ${{ inputs.market_only != true }}
+        if: ${{ steps.plan.outputs.run_news == 'true' }}
         run: pip install requests feedparser pytz trafilatura googlenewsdecoder==0.2.2
 
       - name: AI 뉴스봇 실행
-        if: ${{ inputs.market_only != true }}
+        if: ${{ steps.plan.outputs.run_news == 'true' }}
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
@@ -72,7 +139,7 @@ jobs:
         run: python -u main.py
 
       - name: 기존 공개 뉴스 복원 (시장지표 전용 실행)
-        if: ${{ inputs.market_only == true }}
+        if: ${{ steps.plan.outputs.deploy_site == 'true' && steps.plan.outputs.run_news == 'false' }}
         env:
           PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
@@ -117,6 +184,7 @@ jobs:
           PY
 
       - name: 이전 시장 종가 캐시 복원
+        if: ${{ steps.plan.outputs.deploy_site == 'true' }}
         uses: actions/cache@v4
         with:
           path: market_cache.json
@@ -125,6 +193,7 @@ jobs:
             market-closes-v1-
 
       - name: 관심 종목 종가 및 원·달러 환율 수집
+        if: ${{ steps.plan.outputs.deploy_site == 'true' }}
         env:
           PUBLIC_DATA_INDEX_API_KEY: ${{ secrets.PUBLIC_DATA_INDEX_API_KEY }}
           PUBLIC_DATA_ETF_API_KEY: ${{ secrets.PUBLIC_DATA_ETF_API_KEY }}
@@ -133,12 +202,14 @@ jobs:
         run: python -u market_data.py
 
       - name: Notion 일정표 읽기 전용 조회
+        if: ${{ steps.plan.outputs.deploy_site == 'true' }}
         env:
           NOTION_CALENDAR_TOKEN: ${{ secrets.NOTION_CALENDAR_TOKEN }}
           NOTION_CALENDAR_DATABASE_ID: ${{ secrets.NOTION_CALENDAR_DATABASE_ID }}
         run: python -u calendar_data.py
 
       - name: 공개 사이트용 파일만 별도 준비
+        if: ${{ steps.plan.outputs.deploy_site == 'true' }}
         run: |
           python - <<'PY'
           import json
@@ -219,6 +290,7 @@ jobs:
           PY
 
       - name: 사이트 파일 업로드
+        if: ${{ steps.plan.outputs.deploy_site == 'true' }}
         uses: actions/upload-pages-artifact@v4
         with:
           path: _site
@@ -226,6 +298,7 @@ jobs:
   deploy:
     name: GitHub Pages 배포
     needs: build
+    if: ${{ needs.build.outputs.deploy_site == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
