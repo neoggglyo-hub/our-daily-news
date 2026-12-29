@@ -248,7 +248,7 @@ button.timeline-day{cursor:pointer}
 }
 @media(max-width:360px){.header-navigation{gap:4px}.header-navigation .site-nav a{padding:8px 4px;font-size:11px}.anniv-arrow{width:22px}}
 </style>
-<link rel="stylesheet" href="./weekend_date.css?v=20261229-5">
+<link rel="stylesheet" href="./weekend_date.css?v=20261229-6">
 <style>
 #dateHistorySection[hidden]{display:none}
 #dateHistorySection{margin:4px 0 28px}
@@ -359,9 +359,10 @@ button.timeline-day{cursor:pointer}
  </div>
  <div class="date-controls">
   <label>지역<select id="dateRegion"><option value="metro" selected>수도권 (인천·서울·경기)</option><option value="all">전국</option><option>인천</option><option>서울</option><option>경기</option><option>강원</option><option>충북</option><option>충남</option><option>대전</option><option>세종</option><option>전북</option><option>전남</option><option>광주</option><option>경북</option><option>경남</option><option>대구</option><option>울산</option><option>부산</option><option>제주</option></select></label>
-  <label>2인 계획 예산<select id="dateBudget"><option value="0">전체 (미확인 포함)</option><option value="50000">5만원 이하</option><option value="100000">10만원 이하</option><option value="150000">15만원 이하</option></select></label>
   <label>장소 유형<select id="dateCategory"><option value="">전체</option><option value="행사">기간 한정 행사</option><option value="문화">전시·문화</option><option value="산책">산책</option><option value="관광">관광</option><option value="맛집·카페">맛집·카페</option></select></label>
+  <label>정렬 기준<select id="dateSort"><option value="distance" selected>집에서 가까운 순</option><option value="score">점수 높은 순</option></select></label>
   <label>활동 유형<select id="dateKind"><option value="">전체</option><option value="indoor">실내</option><option value="outdoor">야외</option><option value="mixed">혼합</option></select></label>
+  <label>예산 (2인)<select id="dateBudget"><option value="0">전체 (미확인 포함)</option><option value="50000">5만원 이하</option><option value="100000">10만원 이하</option><option value="150000">15만원 이하</option></select></label>
  </div>
  <p id="dateStatus" class="date-muted" role="status"></p>
  <p id="dateCourseStatus" class="date-muted" role="status"></p>
@@ -1053,7 +1054,7 @@ renderAnniversaries();
 
 showView(location.hash.slice(1));setTheme(state.theme);renderCategories();loadMarkets();load();loadCalendar();
 </script>
-<script src="./weekend_date.js?v=20261229-5"></script>
+<script src="./weekend_date.js?v=20261229-6"></script>
 <script src="./date_history.js?v=20261229-1"></script>
 </body>
 </html>

@@ -118,19 +118,26 @@ function render(){
  $("dateStatus").textContent=loading?"데이터 불러오는 중…":!data?"데이터 파일 미확인 · 다음 사이트 갱신 후 확인":
  ("갱신 "+str(data.updated_at,16).replace("T"," ")+" · 전국 "+coverage.size+"/17개 시·도 수록 · 상시 장소 "+(data.items||[]).filter(x=>!x.start&&plainTitle(x.title)).length+"개");
  $("dateCourseStatus").textContent=data?"주차 정보 조회 "+(data.course_status?.parking??0)+"개 · 주변 장소 조회 "+(data.course_status?.nearby??0)+"개 · 전국 목록 순차 갱신":"";
- const root=$("dateGrid"),budget=Number($("dateBudget").value),region=$("dateRegion").value||"metro",kind=$("dateKind").value,category=$("dateCategory").value;
+ const root=$("dateGrid"),budget=Number($("dateBudget").value),region=$("dateRegion").value||"metro",kind=$("dateKind").value,category=$("dateCategory").value,sortBy=$("dateSort").value||"distance";
  weatherCards(selectedDay,region);
  const rows=(data?.items||[]).map(cleanItem).filter(Boolean).filter(x=>{
   if(x.start&&(!x.end||x.start>endDay||x.end<selectedDay))return false;
   if(region==="metro"&&!metro.includes(x.region)||region!=="all"&&region!=="metro"&&region!==x.region||kind&&kind!==x.setting||budget&&(x.budget===null||x.budget>budget)||category&&category!==x.category&&!(category==="문화"&&x.category==="전시"))return false;
   return true;
- }).map(x=>({x,s:score(x,selectedDay,budget)})).sort((a,b)=>b.s.value-a.s.value||b.x.nearby.length-a.x.nearby.length||(a.s.km??Infinity)-(b.s.km??Infinity)||a.x.title.localeCompare(b.x.title,"ko"));
+ }).map(x=>({x,s:score(x,selectedDay,budget)})).sort((a,b)=>{
+   const dist=(a.s.km??Infinity)-(b.s.km??Infinity);
+   const points=b.s.value-a.s.value;
+   const complete=b.x.nearby.length-a.x.nearby.length;
+   const name=a.x.title.localeCompare(b.x.title,"ko");
+   return sortBy==="score"?(points||complete||dist||name):(dist||points||complete||name);
+ });
  root.replaceChildren();$("dateCount").textContent=rows.length+"개";
  $("dateMore").hidden=rows.length<=limit;
  for(const {x,s} of rows.slice(0,limit)){
   const card=E("article","date-card");
   const top=E("div","date-topline");top.append(E("span","date-pill",x.region+" · "+x.category),E("strong","date-pill",s.value+"점"));card.append(top,E("h3","",x.title),E("p","date-muted",x.area+" · "+({indoor:"실내",outdoor:"야외",mixed:"혼합",unknown:"실내외 확인 필요"}[x.setting])),E("p","date-reason","추천 이유 · "+(x.reason||x.plan+"을 함께 즐기는 데이트 후보예요.")),E("p","",x.plan),E("p","",x.budget===null?"2인 비용 미확인":"2인 계획 예산 약 "+x.budget.toLocaleString("ko-KR")+"원"),E("p","date-muted",x.start?x.start+" ~ "+x.end:"상시 후보 · 운영일 확인 필요"),E("p","date-muted",s.reason+" · "+s.detail));
   if(s.km!==null)card.append(E("p","date-distance","집 기준 직선 약 "+(s.km<1?s.km.toFixed(1):Math.round(s.km))+"km"));
+  else card.append(E("p","date-muted","집 기준 거리 미확인"));
   card.append(courseBlock(x));
   const actions=E("div","date-actions");
   if(validPoint(x)){actions.append(route(x));if(x.nearby.length)actions.append(route(x,x.nearby));if(mobile){const web=webRoute(x,x.nearby);web.textContent="웹 길찾기 ↗";actions.append(web)}}
@@ -145,7 +152,7 @@ async function load(){
  if(loaded||loading)return;loading=true;render();
  try{const r=await fetch("./date_data.json",{cache:"no-store"});if(!r.ok)throw Error("HTTP");const x=await r.json();if(x.version!==1||!Array.isArray(x.items)||x.items.length>1200)throw Error("format");data=x;loaded=true}catch{}finally{loading=false;render()}
 }
-for(const id of ["dateRegion","dateBudget","dateKind","dateCategory"])$(id).onchange=()=>{limit=24;render()};
+for(const id of ["dateRegion","dateCategory","dateSort","dateKind","dateBudget"])$(id).onchange=()=>{limit=24;render()};
 $("dateMore").onclick=()=>{limit+=24;render()};
 const obs=new MutationObserver(()=>{if(!$("dateSection").hidden)load()});obs.observe($("dateSection"),{attributes:true,attributeFilter:["hidden"]});
 if(!$("dateSection").hidden)load();
