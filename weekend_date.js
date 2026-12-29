@@ -4,6 +4,9 @@
 const $=id=>document.getElementById(id);
 const E=(tag,cls,txt)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(txt!==undefined)x.textContent=txt;return x};
 const metro=["인천","서울","경기"];
+const weatherLabels={"인천":"인천 검단구","서울":"서울 중구 을지로","경기":"경기 안양시 동안구"};
+const weatherBasis="geomdan-euljiro-dongan-v1";
+const wxFor=(r,d)=>metro.includes(r)&&data?.weather_basis!==weatherBasis?null:data?.weather?.[r]?.[d];
 const regions=[...metro,"강원","충북","충남","대전","세종","전북","전남","광주","경북","경남","대구","울산","부산","제주"];
 const plainTitle=v=>typeof v==="string"&&v.trim()&&!/[()\[\]{}（）［］【】〈〉《》「」『』]/u.test(v);
 const today=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
@@ -82,7 +85,7 @@ function courseBlock(x){
 }
 function score(x,selectedDay,budget){
  const dateForWeather=x.start&&x.start>selectedDay?x.start:selectedDay;
- const wx=data?.weather?.[x.region]?.[dateForWeather];
+ const wx=wxFor(x.region,dateForWeather);
  let weather=15, reason="방문일 날씨 또는 실내외 미확인";
  if(wx&&Number.isFinite(wx.rain)&&Number.isFinite(wx.high)){
   const poor=wx.rain>=50||wx.high<=3||wx.high>=32||Number(wx.code)>=51;
@@ -100,23 +103,24 @@ function weatherCards(day,region){
  const root=$("dateWeather");root.replaceChildren();
  const show=regions.includes(region)?[region]:metro;
  for(const r of show){
-  const card=E("article"),w=data?.weather?.[r]?.[day];
-  card.append(E("h3","",r+(r==="경기"?" (수원 기준)":" · 대표 지점")));
+  const card=E("article"),w=wxFor(r,day);
+  card.append(E("h3","",weatherLabels[r]||r));
   card.append(E("p","","오늘 "+day.slice(5)+" · "+(w&&Number.isFinite(w.rain)?"최저 "+w.low+"° / 최고 "+w.high+"° · 강수 "+w.rain+"%":"예보 미확인")));
   root.append(card);
  }
 }
 function cleanItem(x){
  if(!x||!validId(x.id)||!regions.includes(x.region)||!plainTitle(x.title))return null;
- return {id:x.id,region:x.region,title:str(x.title),category:str(x.category,32),setting:["indoor","outdoor","mixed"].includes(x.setting)?x.setting:"unknown",area:str(x.area),plan:str(x.plan),budget:Number.isFinite(x.budget)&&x.budget>=0?x.budget:null,start:validDay(x.start)?x.start:"",end:validDay(x.end)?x.end:"",tour_id:/^\d{1,20}$/.test(x.tour_id)?x.tour_id:"",source:str(x.source,50),reason:str(x.reason,240),parking:x.parking&&typeof x.parking==="object"?{availability:str(x.parking.availability,400),fee:str(x.parking.fee,400)}:null,parking_checked:validStamp(x.parking_checked),nearby_checked:validStamp(x.nearby_checked),nearby:cleanNearby(x.nearby),lat:validPoint(x)?x.lat:null,lon:validPoint(x)?x.lon:null};
+ return {id:x.id,region:x.region,title:str(x.title),category:str(x.category,32),setting:["indoor","outdoor","mixed"].includes(x.setting)?x.setting:"unknown",area:str(x.area),plan:str(x.plan),budget:Number.isFinite(x.budget)&&x.budget>=0?x.budget:null,start:validDay(x.start)?x.start:"",end:validDay(x.end)?x.end:"",tour_id:/^\d{1,20}$/.test(x.tour_id)?x.tour_id:"",source:str(x.source,50),source_url:x.source_url==="https://festival.seoul.go.kr/festival/main/festivalView.do?festacode=983&hl=ko-KR"?x.source_url:"",reason:str(x.reason,240),parking:x.parking&&typeof x.parking==="object"?{availability:str(x.parking.availability,400),fee:str(x.parking.fee,400)}:null,parking_checked:validStamp(x.parking_checked),nearby_checked:validStamp(x.nearby_checked),nearby:cleanNearby(x.nearby),lat:validPoint(x)?x.lat:null,lon:validPoint(x)?x.lon:null};
 }
 function render(){
  const selectedDay=today();
  const end=new Date(selectedDay+"T00:00:00Z");end.setUTCDate(end.getUTCDate()+13);const endDay=end.toISOString().slice(0,10);
  $("datePeriod").textContent="평일·주말 모두 추천 · 기간 한정 행사 "+selectedDay.slice(5)+" ~ "+endDay.slice(5);
  const coverage=new Set((data?.items||[]).filter(x=>regions.includes(x.region)&&plainTitle(x.title)).map(x=>x.region));
+ const eventCount=(data?.items||[]).map(cleanItem).filter(x=>x&&x.start&&x.end&&x.start<=endDay&&x.end>=selectedDay).length;
  $("dateStatus").textContent=loading?"데이터 불러오는 중…":!data?"데이터 파일 미확인 · 다음 사이트 갱신 후 확인":
- ("갱신 "+str(data.updated_at,16).replace("T"," ")+" · 전국 "+coverage.size+"/17개 시·도 수록 · 상시 장소 "+(data.items||[]).filter(x=>!x.start&&plainTitle(x.title)).length+"개");
+ ("갱신 "+str(data.updated_at,16).replace("T"," ")+" · 전국 "+coverage.size+"/17개 시·도 수록 · 상시 장소 "+(data.items||[]).filter(x=>!x.start&&plainTitle(x.title)).length+"개 · 기간 한정 행사 "+eventCount+"개"+(eventCount===0?" (수집 결과 없음 · 실제 행사가 없다는 뜻은 아님)":""));
  $("dateCourseStatus").textContent=data?"주차 정보 조회 "+(data.course_status?.parking??0)+"개 · 주변 장소 조회 "+(data.course_status?.nearby??0)+"개 · 전국 목록 순차 갱신":"";
  const root=$("dateGrid"),budget=Number($("dateBudget").value),region=$("dateRegion").value||"metro",kind=$("dateKind").value,category=$("dateCategory").value,sortBy=$("dateSort").value||"distance";
  weatherCards(selectedDay,region);
@@ -142,6 +146,7 @@ function render(){
   const actions=E("div","date-actions");
   if(validPoint(x)){actions.append(route(x));if(x.nearby.length)actions.append(route(x,x.nearby));if(mobile){const web=webRoute(x,x.nearby);web.textContent="웹 길찾기 ↗";actions.append(web)}}
   actions.append(link("네이버 지도 검색 ↗","https://map.naver.com/p/search/"+encodeURIComponent(x.title+" "+x.region)));
+  if(x.source_url)actions.append(link("공식 행사 안내 ↗",x.source_url));
   if(x.tour_id)actions.append(link("관광공사 ↗","https://korean.visitkorea.or.kr/search/search_list.do?keyword="+encodeURIComponent(x.title)));
   card.append(actions);root.append(card)
  }

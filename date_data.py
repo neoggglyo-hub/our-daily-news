@@ -18,7 +18,8 @@ from zoneinfo import ZoneInfo
 
 KST = ZoneInfo("Asia/Seoul")
 ROOT = Path(__file__).resolve().parent
-REGIONS = {"인천": (2, 37.4563, 126.7052), "서울": (1, 37.5665, 126.978), "경기": (31, 37.2636, 127.0286),
+# Weather coordinates: Geomdan district office, Euljiro 3-ga, Dongan district office.
+REGIONS = {"인천": (2, 37.5915, 126.68164), "서울": (1, 37.56626, 126.9912), "경기": (31, 37.39251, 126.95131),
     "부산": (6,35.1796,129.0756), "대구": (4,35.8714,128.6014), "대전": (3,36.3504,127.3845),
     "광주": (5,35.1595,126.8526), "울산": (7,35.5384,129.3114), "세종": (8,36.4801,127.289),
     "강원": (32,37.8813,127.7298), "충북": (33,36.6424,127.489), "충남": (34,36.6588,126.6728),
@@ -32,13 +33,27 @@ PREFIXES={"서울":"서울","인천":"인천","경기":"경기","부산":"부산
 NATIONAL_LIST_LIMIT=14
 NATIONAL_TIME_LIMIT=45
 EVENT_DAYS=14
+WEATHER_BASIS="geomdan-euljiro-dongan-v1"
+EVENT_SCHEMA=3
+LEGAL_REGION={"인천":"28","서울":"11","경기":"41","부산":"26","대구":"27","대전":"30","광주":"29","울산":"31","세종":"36","강원":"51","충북":"43","충남":"44","전북":"52","전남":"46","경북":"47","경남":"48","제주":"50"}
+LEGAL_REGION_BY_CODE={v:k for k,v in LEGAL_REGION.items()}
+# One date-bounded fallback verified against the festival's official 2026-27 notice.
+# Automatically expires; never treated as a fresh TourAPI result.
+VERIFIED_EVENTS=[dict(id="tour-1095732",tour_id="1095732",region="서울",title="서울빛초롱축제",
+    category="행사",setting="outdoor",area="서울 청계천 일대 (청계광장~삼일교)",lat=37.569194,lon=126.977583,
+    plan="빛 조형물 관람 · 청계천 야간 산책 · 근처 카페",budget=None,source="서울시 공식 행사 안내",
+    source_url="https://festival.seoul.go.kr/festival/main/festivalView.do?festacode=983&hl=ko-KR",
+    start="2026-12-11",end="2027-01-31",place_type="15",
+    reason="저녁 18시~23시 청계천 일대의 빛 조형물과 미디어아트를 함께 관람할 수 있는 기간 한정 행사예요. 방문 전 공식 안내를 확인하세요.")]
+
 def plain_title(value):
     return isinstance(value,str) and bool(value.strip()) and not re.search(r"[()\[\]{}（）［］【】〈〉《》「」『』]",value)
 def event_region(row):
-    code=REGION_BY_CODE.get(str(row.get("areacode","")))
-    if code: return code
+    legal=LEGAL_REGION_BY_CODE.get(str(row.get("lDongRegnCd") or row.get("ldongregncd") or ""))
+    if legal: return legal
     addr=str(row.get("addr1","")).strip()
-    return next((region for prefix,region in PREFIXES.items() if addr.startswith(prefix)),None)
+    actual=next((region for prefix,region in PREFIXES.items() if addr.startswith(prefix)),None)
+    return actual or REGION_BY_CODE.get(str(row.get("areacode","")))
 
 TOUR = "https://apis.data.go.kr/B551011/KorService2"
 TOUR_INTERVAL = 1.0
@@ -245,12 +260,13 @@ def event_reason(title):
     return "진행 예정 또는 현재 진행 중인 기간 한정 행사예요. 관람 일정과 프로그램을 확인하고 함께 새로운 경험을 해보세요."
 
 def events(region, sat, sun, key):
-    where={"areaCode":REGIONS[region][0]} if region in REGIONS else {}
-    # Festival search uses a start date; look back 180 days for ongoing exhibitions.
+    where={"lDongRegnCd":LEGAL_REGION[region]} if region in LEGAL_REGION else {}
+    # Query recent start dates, then locally check overlap; no upper end-date cutoff
+    # so events running beyond the displayed 14 days remain eligible.
     raw=get_json(TOUR+"/searchFestival2",dict(serviceKey=unquote(key),MobileOS="ETC",
         MobileApp="OurDailyNews",_type="json",**where,
         eventStartDate=(sat-timedelta(days=180)).strftime("%Y%m%d"),
-        eventEndDate=sun.strftime("%Y%m%d"),numOfRows=100,pageNo=1,arrange="S"))
+        numOfRows=100,pageNo=1,arrange="C"))
     code=gateway_json_code(raw)
     if code=="03": return [],False
     if code and code!="00": raise api_error(code)
@@ -268,8 +284,8 @@ def events(region, sat, sun, key):
         ident=clean(x.get("contentid"),32)
         if not start or not end or not ident.isdigit() or start>sun.isoformat() or end<sat.isoformat(): continue
         title=clean(x.get("title"),120)
-        actual=region if region in REGIONS else event_region(x)
-        if not plain_title(x.get("title")) or not actual or (region=="전국" and actual in METRO): continue
+        actual=event_region(x) or (region if region in REGIONS else None)
+        if not plain_title(x.get("title")) or not actual or (region=="전국" and actual in METRO) or (region in REGIONS and actual!=region): continue
         out.append(dict(id="tour-"+ident,region=actual,title=title,category="행사",setting="unknown",
              area=clean(x.get("addr1")),plan="행사 관람 · 근처 카페 · 식사",
              budget=None,source="한국관광공사 TourAPI",start=start,end=end,tour_id=ident,
@@ -479,14 +495,20 @@ def enrich_courses(data,previous,today,key,blocked,last_call_finished):
                            "parking":sum(bool(x.get("parking_checked")) for x in data["items"])}
     print(f"코스 추가정보: {calls}회 / 주변 음식점 조회 {data['course_status']['nearby']}개 / 주차 조회 {data['course_status']['parking']}개")
 
+def append_verified_events(data,today,last):
+    for x in VERIFIED_EVENTS:
+        if x["start"]>last.isoformat() or x["end"]<today.isoformat(): continue
+        if any(y.get("tour_id")==x["tour_id"] or (y.get("region")==x["region"] and y.get("start") and title_key(x["title"]) in title_key(y.get("title",""))) for y in data["items"]): continue
+        data["items"].append(dict(x))
+
 def collect(today, previous, offline=False):
     sat,sun=today,today+timedelta(days=EVENT_DAYS-1)
     stamp=datetime.now(KST).isoformat(timespec="seconds")
     data=dict(version=1,date=today.isoformat(),updated_at=stamp,
-              weather={},events_status={},places_status={},places_refreshed={},event_window=[sat.isoformat(),sun.isoformat()],catalog_week=f"{today.isocalendar().year}-{today.isocalendar().week:02}",catalog_version=2,items=seeds(),weather_source="Open-Meteo")
+              weather={},weather_basis=WEATHER_BASIS,events_schema=EVENT_SCHEMA,events_status={},places_status={},places_refreshed={},event_window=[sat.isoformat(),sun.isoformat()],catalog_week=f"{today.isocalendar().year}-{today.isocalendar().week:02}",catalog_version=2,items=seeds(),weather_source="Open-Meteo")
     key=os.getenv("TOUR_API_KEY","").strip()
     if offline:
-        data["events_status"]={r:"미설정" for r in (*METRO,"전국")}; return data
+        data["events_status"]={r:"미설정" for r in (*METRO,"전국")}; append_verified_events(data,today,sun); return data
     print(f"데이트 행사 조회: {sat.isoformat()} ~ {sun.isoformat()} / "
           + ("TOUR_API_KEY 설정됨 (값 비공개)" if key else "TOUR_API_KEY 미설정"))
     same=previous.get("date")==data["date"] and previous.get("event_window")==data["event_window"]
@@ -494,12 +516,12 @@ def collect(today, previous, offline=False):
     same_week=new_cache and previous.get("catalog_week")==data["catalog_week"]
     # Weather requests can run independently; all TourAPI calls are sequential.
     with ThreadPoolExecutor(max_workers=3) as pool:
-        wf=None if same and all(previous.get("weather",{}).get(r,{}).get(today.isoformat()) for r in REGIONS) else pool.submit(weather_all,today)
+        wf=None if same and previous.get("weather_basis")==WEATHER_BASIS and all(previous.get("weather",{}).get(r,{}).get(today.isoformat()) for r in REGIONS) else pool.submit(weather_all,today)
         last_call_finished=None
         blocked=False
         for r in (*METRO,"전국"):
             old_status=previous.get("events_status",{}).get(r)
-            if same and new_cache and old_status in ("수집 완료","일부 수집"):
+            if same and new_cache and previous.get("events_schema")==EVENT_SCHEMA and old_status in ("수집 완료","일부 수집"):
                 cached=[x for x in previous.get("items",[]) if (x.get("region")==r if r!="전국" else x.get("region") not in METRO) and x.get("source")=="한국관광공사 TourAPI" and x.get("start")]
                 data["events_status"][r]=old_status
                 data["items"].extend(cached)
@@ -615,8 +637,9 @@ def collect(today, previous, offline=False):
             try: data["weather"]=wf.result()
             except Exception as exc:
                 print("전국 날씨 수집 실패: "+safe_failure(exc).label)
-                data["weather"]={r:previous.get("weather",{}).get(r,{}) for r in REGIONS}
+                data["weather"]={r:previous.get("weather",{}).get(r,{}) for r in REGIONS if r not in METRO or previous.get("weather_basis")==WEATHER_BASIS}
         else: data["weather"]=previous.get("weather",{})
+    append_verified_events(data,today,sun)
     unique=[]
     known_ids=set()
     for x in data["items"]:
