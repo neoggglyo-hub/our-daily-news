@@ -33,7 +33,7 @@
 .date-card .date-distance{font-weight:700;color:var(--green2)}
 .date-route{background:var(--green-soft);border-color:var(--green);color:var(--green2)}
 #dateMore{margin:0 auto 16px;display:block}
-#dateMore[hidden],#dateClearHome[hidden]{display:none}
+#dateMore[hidden]{display:none}
 .date-course{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px;background:var(--bg)}
 .date-course>strong{font-size:14px}
 .date-course .date-btn{width:max-content;max-width:100%;min-height:30px;padding:5px 8px;display:inline-flex;align-items:center}
@@ -44,3 +44,5 @@
 .date-course-steps li:last-child{padding-bottom:0;border-color:transparent}
 .date-step-label{font-size:13px;font-weight:700;overflow-wrap:anywhere}
 .date-course .date-actions{border:0;padding:0;margin:0}
+
+#dateCourseStatus{margin:4px 0 12px}

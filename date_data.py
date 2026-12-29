@@ -1,4 +1,4 @@
-"""Weekend recommendations, without AI. Only public tourism/weather data is emitted."""
+"""Nationwide date recommendations from public tourism/weather data; no AI."""
 import argparse
 import json
 import os
@@ -18,7 +18,28 @@ from zoneinfo import ZoneInfo
 
 KST = ZoneInfo("Asia/Seoul")
 ROOT = Path(__file__).resolve().parent
-REGIONS = {"인천": (2, 37.4563, 126.7052), "서울": (1, 37.5665, 126.978), "경기": (31, 37.2636, 127.0286)}
+REGIONS = {"인천": (2, 37.4563, 126.7052), "서울": (1, 37.5665, 126.978), "경기": (31, 37.2636, 127.0286),
+    "부산": (6,35.1796,129.0756), "대구": (4,35.8714,128.6014), "대전": (3,36.3504,127.3845),
+    "광주": (5,35.1595,126.8526), "울산": (7,35.5384,129.3114), "세종": (8,36.4801,127.289),
+    "강원": (32,37.8813,127.7298), "충북": (33,36.6424,127.489), "충남": (34,36.6588,126.6728),
+    "전북": (37,35.8242,127.148), "전남": (38,34.8161,126.4629), "경북": (35,36.5684,128.7294),
+    "경남": (36,35.227,128.6811), "제주": (39,33.4996,126.5312)}
+METRO=("인천","서울","경기")
+REGION_BY_CODE={str(v[0]):k for k,v in REGIONS.items()}
+PREFIXES={"서울":"서울","인천":"인천","경기":"경기","부산":"부산","대구":"대구","대전":"대전","광주":"광주",
+          "울산":"울산","세종":"세종","강원":"강원","충청북":"충북","충북":"충북","충청남":"충남","충남":"충남",
+          "전북":"전북","전라북":"전북","전라남":"전남","전남":"전남","경상북":"경북","경북":"경북","경상남":"경남","경남":"경남","제주":"제주"}
+NATIONAL_LIST_LIMIT=14
+NATIONAL_TIME_LIMIT=45
+EVENT_DAYS=14
+def plain_title(value):
+    return isinstance(value,str) and bool(value.strip()) and not re.search(r"[()\[\]{}（）［］【】〈〉《》「」『』]",value)
+def event_region(row):
+    code=REGION_BY_CODE.get(str(row.get("areacode","")))
+    if code: return code
+    addr=str(row.get("addr1","")).strip()
+    return next((region for prefix,region in PREFIXES.items() if addr.startswith(prefix)),None)
+
 TOUR = "https://apis.data.go.kr/B551011/KorService2"
 TOUR_INTERVAL = 1.0
 TOUR_RETRY_DELAY = 3.0
@@ -136,7 +157,7 @@ PLACE_TYPES = {
 def coords(x):
     try:
         lat,lon=float(x.get("mapy")),float(x.get("mapx"))
-        if 33<=lat<=39 and 124<=lon<=132:
+        if 32.5<=lat<=39 and 124<=lon<=132:
             return {"lat":lat,"lon":lon}
     except (TypeError, ValueError):
         pass
@@ -144,10 +165,6 @@ def coords(x):
 
 def title_key(s):
     return "".join(c for c in str(s).lower() if c.isalnum())
-
-def weekend(today):
-    sat = today + timedelta(days=-(1) if today.weekday()==6 else (5-today.weekday())%7)
-    return sat, sat+timedelta(days=1)
 
 def clean(s, n=200):
     return " ".join(str(s or "").split())[:n]
@@ -196,19 +213,25 @@ def seeds():
                  source="상시 후보",start="",end="",tour_id="",reason=SEED_REASONS[i])
             for i,r,t,c,s,a,p,b in SEEDS]
 
-def weather(region, sat, sun):
-    _,lat,lon=REGIONS[region]
-    raw=get_json("https://api.open-meteo.com/v1/forecast", dict(latitude=lat,longitude=lon,
-         daily="weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-         timezone="Asia/Seoul",forecast_days=7))["daily"]
-    out={}
-    for i,d in enumerate(raw["time"]):
-        if d not in (sat.isoformat(),sun.isoformat()): continue
-        keys=("weather_code","temperature_2m_max","temperature_2m_min","precipitation_probability_max")
-        vals=[raw[k][i] for k in keys]
-        if not all(type(v) in (int,float) and math.isfinite(v) for v in vals): continue
-        out[d]=dict(code=int(vals[0]),high=vals[1],low=vals[2],rain=vals[3])
-    return out
+def weather_all(today):
+    keys=list(REGIONS)
+    raw=get_json("https://api.open-meteo.com/v1/forecast",dict(
+        latitude=",".join(str(REGIONS[r][1]) for r in keys),
+        longitude=",".join(str(REGIONS[r][2]) for r in keys),
+        daily="weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+        timezone="Asia/Seoul",forecast_days=7))
+    if not isinstance(raw,list) or len(raw)!=len(keys): raise ValueError("weather format")
+    result={}
+    for r,entry in zip(keys,raw):
+        dct=entry.get("daily",{}); out={}
+        for i,d in enumerate(dct.get("time",[])):
+            try:
+                vals=[dct[k][i] for k in ("weather_code","temperature_2m_max","temperature_2m_min","precipitation_probability_max")]
+                if not all(type(v) in (int,float) and math.isfinite(v) for v in vals): continue
+                out[d]=dict(code=int(vals[0]),high=vals[1],low=vals[2],rain=vals[3])
+            except (KeyError,IndexError,TypeError): continue
+        result[r]=out
+    return result
 
 def event_reason(title):
     if any(w in title for w in ("미디어아트","전시","미술","갤러리")):
@@ -219,13 +242,13 @@ def event_reason(title):
         return "기간 한정 공연 행사예요. 함께 공연을 감상하는 특별한 데이트 후보로, 예매 여부를 확인하세요."
     if any(w in title for w in ("마켓","장터","플리마켓")):
         return "기간 한정 마켓 행사예요. 작은 가게와 상품을 구경하며 함께 시간을 보내는 코스로 추천해요."
-    return "선택한 주말에 진행되는 기간 한정 행사예요. 관람 일정과 프로그램을 확인하고 함께 새로운 경험을 해보세요."
+    return "진행 예정 또는 현재 진행 중인 기간 한정 행사예요. 관람 일정과 프로그램을 확인하고 함께 새로운 경험을 해보세요."
 
 def events(region, sat, sun, key):
-    code=REGIONS[region][0]
+    where={"areaCode":REGIONS[region][0]} if region in REGIONS else {}
     # Festival search uses a start date; look back 180 days for ongoing exhibitions.
     raw=get_json(TOUR+"/searchFestival2",dict(serviceKey=unquote(key),MobileOS="ETC",
-        MobileApp="OurDailyNews",_type="json",areaCode=code,
+        MobileApp="OurDailyNews",_type="json",**where,
         eventStartDate=(sat-timedelta(days=180)).strftime("%Y%m%d"),
         eventEndDate=sun.strftime("%Y%m%d"),numOfRows=100,pageNo=1,arrange="S"))
     code=gateway_json_code(raw)
@@ -245,8 +268,9 @@ def events(region, sat, sun, key):
         ident=clean(x.get("contentid"),32)
         if not start or not end or not ident.isdigit() or start>sun.isoformat() or end<sat.isoformat(): continue
         title=clean(x.get("title"),120)
-        if not title: continue
-        out.append(dict(id="tour-"+ident,region=region,title=title,category="행사",setting="unknown",
+        actual=region if region in REGIONS else event_region(x)
+        if not plain_title(x.get("title")) or not actual or (region=="전국" and actual in METRO): continue
+        out.append(dict(id="tour-"+ident,region=actual,title=title,category="행사",setting="unknown",
              area=clean(x.get("addr1")),plan="행사 관람 · 근처 카페 · 식사",
              budget=None,source="한국관광공사 TourAPI",start=start,end=end,tour_id=ident,
              reason=event_reason(title),place_type="15",**coords(x)))
@@ -274,7 +298,7 @@ def places(region,kind,key,week_number):
         rows=rows[offset:]+rows[:offset]
     for x in rows:
         ident,title=clean(x.get("contentid"),32),clean(x.get("title"),120)
-        if not ident.isdigit() or not title: continue
+        if not ident.isdigit() or not plain_title(x.get("title")): continue
         point=coords(x)
         if not point: continue
         c,st,p,r=category,setting,plan,reason
@@ -357,7 +381,7 @@ def nearby_food(x,key,call):
         ident=clean(row.get("contentid"),32)
         title=safe_text(row.get("title"),120)
         point=coords(row)
-        if not ident.isdigit() or ident==str(x.get("tour_id")) or not title or not point: continue
+        if not ident.isdigit() or ident==str(x.get("tour_id")) or not plain_title(title) or not point: continue
         if title_key(title)==title_key(x["title"]) or ident in seen: continue
         km=distance_km(x,point)
         # No faraway substitutions, even if the provider returns an outlier.
@@ -396,6 +420,10 @@ def enrich_courses(data,previous,today,key,blocked,last_call_finished):
         if distance_km(x,old)>0.1: continue
         for field in ("parking","parking_checked","nearby","nearby_checked"):
             if field in old: x[field]=old[field]
+        if isinstance(x.get("nearby"),list):
+            valid=[y for y in x["nearby"] if isinstance(y,dict) and plain_title(y.get("title"))]
+            if len(valid)!=len(x["nearby"]): x.pop("nearby_checked",None)
+            x["nearby"]=valid
     calls=0
     start=time.monotonic()
     def call(fn):
@@ -419,6 +447,12 @@ def enrich_courses(data,previous,today,key,blocked,last_call_finished):
     # First existing curated spots, then nearest temporary events & other places.
     candidates=[x for x in data["items"] if math.isfinite(distance_km(x,HOME_POINT))]
     candidates.sort(key=lambda x:(0 if x.get("source")=="상시 후보" else 1 if x.get("start") else 2,distance_km(x,HOME_POINT)))
+    candidates=[x for x in candidates if (x.get("tour_id") and not fresh_stamp(x.get("parking_checked"),today)) or not fresh_stamp(x.get("nearby_checked"),today)]
+    metro=[x for x in candidates if x["region"] in METRO]
+    rest=[x for x in candidates if x["region"] not in METRO]
+    # Give distant destinations a share of each run; incomplete courses first.
+    rest.sort(key=lambda x:(bool(x.get("nearby_checked") or x.get("parking_checked")),x.get("nearby_checked",""),distance_km(x,HOME_POINT)))
+    candidates=metro[:8]+rest[:4]+metro[8:]+rest[4:]
     touched=0
     if key and not blocked:
         for x in candidates:
@@ -446,27 +480,27 @@ def enrich_courses(data,previous,today,key,blocked,last_call_finished):
     print(f"코스 추가정보: {calls}회 / 주변 음식점 조회 {data['course_status']['nearby']}개 / 주차 조회 {data['course_status']['parking']}개")
 
 def collect(today, previous, offline=False):
-    sat,sun=weekend(today)
+    sat,sun=today,today+timedelta(days=EVENT_DAYS-1)
     stamp=datetime.now(KST).isoformat(timespec="seconds")
-    data=dict(version=1,date=today.isoformat(),updated_at=stamp,weekend=[sat.isoformat(),sun.isoformat()],
-              weather={},events_status={},places_status={},catalog_week=f"{today.isocalendar().year}-{today.isocalendar().week:02}",catalog_version=2,items=seeds(),weather_source="Open-Meteo")
+    data=dict(version=1,date=today.isoformat(),updated_at=stamp,
+              weather={},events_status={},places_status={},places_refreshed={},event_window=[sat.isoformat(),sun.isoformat()],catalog_week=f"{today.isocalendar().year}-{today.isocalendar().week:02}",catalog_version=2,items=seeds(),weather_source="Open-Meteo")
     key=os.getenv("TOUR_API_KEY","").strip()
     if offline:
-        data["events_status"]={r:"미설정" for r in REGIONS}; return data
-    print(f"주말 행사 조회: {sat.isoformat()} ~ {sun.isoformat()} / "
+        data["events_status"]={r:"미설정" for r in (*METRO,"전국")}; return data
+    print(f"데이트 행사 조회: {sat.isoformat()} ~ {sun.isoformat()} / "
           + ("TOUR_API_KEY 설정됨 (값 비공개)" if key else "TOUR_API_KEY 미설정"))
-    same=previous.get("date")==data["date"] and previous.get("weekend")==data["weekend"]
+    same=previous.get("date")==data["date"] and previous.get("event_window")==data["event_window"]
     new_cache=previous.get("catalog_version")==2
     same_week=new_cache and previous.get("catalog_week")==data["catalog_week"]
     # Weather requests can run independently; all TourAPI calls are sequential.
     with ThreadPoolExecutor(max_workers=3) as pool:
-        wf={r:pool.submit(weather,r,sat,sun) for r in REGIONS if not (same and previous.get("weather",{}).get(r))}
+        wf=None if same and all(previous.get("weather",{}).get(r,{}).get(today.isoformat()) for r in REGIONS) else pool.submit(weather_all,today)
         last_call_finished=None
         blocked=False
-        for r in REGIONS:
+        for r in (*METRO,"전국"):
             old_status=previous.get("events_status",{}).get(r)
             if same and new_cache and old_status in ("수집 완료","일부 수집"):
-                cached=[x for x in previous.get("items",[]) if x.get("region")==r and x.get("source")=="한국관광공사 TourAPI" and x.get("start")]
+                cached=[x for x in previous.get("items",[]) if (x.get("region")==r if r!="전국" else x.get("region") not in METRO) and x.get("source")=="한국관광공사 TourAPI" and x.get("start")]
                 data["events_status"][r]=old_status
                 data["items"].extend(cached)
                 print(f"{r} 관광 행사: 당일 캐시 {len(cached)}건 ({old_status})")
@@ -483,7 +517,7 @@ def collect(today, previous, offline=False):
                     rows,partial=events(r,sat,sun,key)
                     data["items"].extend(rows)
                     data["events_status"][r]="일부 수집" if partial else "수집 완료"
-                    print(f"{r} 관광 행사: API 성공 / 주말 후보 {len(rows)}건"
+                    print(f"{r} 관광 행사: API 성공 / 기간 내 후보 {len(rows)}건"
                           + (" (조회 결과 일부)" if partial else ""))
                     break
                 except Exception as exc:
@@ -497,6 +531,10 @@ def collect(today, previous, offline=False):
                     time.sleep(TOUR_RETRY_DELAY)
                 finally:
                     last_call_finished=time.monotonic()
+        for item in previous.get("items",[]):
+            if item.get("start") and plain_title(item.get("title")) and item.get("end","")>=today.isoformat() and item.get("start","")<=sun.isoformat():
+                r=item.get("region"); status=data["events_status"].get(r if r in METRO else "전국")
+                if status not in ("수집 완료","일부 수집"): data["items"].append(item)
         # Weekly catalog cache; no additional AI calls or new API keys.
         def catalog_call(fn):
             nonlocal last_call_finished, blocked
@@ -515,25 +553,51 @@ def collect(today, previous, offline=False):
                 finally:
                     last_call_finished=time.monotonic()
         old_items=previous.get("items",[])
-        for r in REGIONS:
-            for kind in PLACE_TYPES:
-                label=r+"-"+kind
-                old=[x for x in old_items if x.get("region")==r and x.get("place_type")==kind]
-                if same_week and previous.get("places_status",{}).get(label)=="수집 완료":
-                    data["items"].extend(old)
-                    data["places_status"][label]="수집 완료"
-                    continue
-                if key and not blocked:
-                    try:
+        prior_refresh=previous.get("places_refreshed",{})
+        week=data["catalog_week"]
+        national_calls=0
+        national_started=None
+        # First cover all 17 regions with tourist places; then culture and food.
+        tasks=[(r,k) for r in METRO for k in PLACE_TYPES]+[(r,k) for k in PLACE_TYPES for r in REGIONS if r not in METRO]
+        # Missing/stale national groups before recently collected ones, preserving prior lists.
+        def prior_stamp(r,k):
+            label=r+"-"+k
+            return prior_refresh.get(label) or (previous.get("catalog_week","") if previous.get("places_status",{}).get(label)=="수집 완료" else "")
+        tasks=tasks[:9]+sorted(tasks[9:],key=lambda t:prior_stamp(*t))
+        for r,kind in tasks:
+            label=r+"-"+kind
+            old=[x for x in old_items if x.get("region")==r and x.get("place_type")==kind and plain_title(x.get("title"))]
+            prev_stamp=prior_stamp(r,kind)
+            if prev_stamp: data["places_refreshed"][label]=prev_stamp
+            if prev_stamp==week:
+                data["items"].extend(old); data["places_status"][label]="수집 완료"; continue
+            national=r not in METRO
+            if national and national_started is None: national_started=time.monotonic()
+            allowed=not national or (national_calls<NATIONAL_LIST_LIMIT and time.monotonic()-national_started<NATIONAL_TIME_LIMIT)
+            if key and not blocked and allowed:
+                try:
+                    if national:
+                        # One attempt per new catalogue; bounded separately from existing work.
+                        if last_call_finished is not None:
+                            delay=TOUR_INTERVAL-(time.monotonic()-last_call_finished)
+                            if delay>0: time.sleep(delay)
+                        national_calls+=1
+                        try: rows=places(r,kind,key,today.isocalendar().week)
+                        finally: last_call_finished=time.monotonic()
+                    else:
                         rows=catalog_call(lambda: places(r,kind,key,today.isocalendar().week))
-                        data["items"].extend(rows)
-                        data["places_status"][label]="수집 완료"
-                        print(f"{label} 상시 장소: {len(rows)}건")
-                        continue
-                    except Exception:
-                        pass
-                data["items"].extend(old)
-                data["places_status"][label]="이전 자료" if old else "미확인"
+                    data["items"].extend(rows)
+                    data["places_refreshed"][label]=week
+                    data["places_status"][label]="수집 완료"
+                    print(f"{label} 상시 장소: {len(rows)}건")
+                    continue
+                except Exception as exc:
+                    err=safe_failure(exc)
+                    if national and (err.retryable or any(err.label.startswith("API 코드 "+c+" ") for c in ("20","22","23","29","30","31"))): blocked=True
+                    if national: print(f"{label} 전국 추가 조회: {err.label}")
+            data["items"].extend(old)
+            data["places_status"][label]="이전 자료" if old else "미확인"
+        data["national_calls"]=national_calls
         for seed in data["items"][:len(SEEDS)]:
             old=next((x for x in old_items if x.get("id")==seed["id"]),{})
             if old.get("lat") is not None and old.get("lon") is not None:
@@ -547,20 +611,16 @@ def collect(today, previous, offline=False):
                     seed.update(catalog_call(lambda: seed_location(seed,key)))
                     seed["seed_detail_checked"]=True
                 except Exception: pass
-        for r in REGIONS:
-            if r in wf:
-                try:
-                    data["weather"][r]=wf[r].result()
-                    print(f"{r} 날씨: {len(data['weather'][r])}일 수집")
-                except Exception as exc:
-                    data["weather"][r]={}
-                    print(f"{r} 날씨 수집 실패: {safe_failure(exc).label}")
-            else:
-                data["weather"][r]=previous.get("weather",{}).get(r,{})
-                print(f"{r} 날씨: 당일 캐시 {len(data['weather'][r])}일")
+        if wf is not None:
+            try: data["weather"]=wf.result()
+            except Exception as exc:
+                print("전국 날씨 수집 실패: "+safe_failure(exc).label)
+                data["weather"]={r:previous.get("weather",{}).get(r,{}) for r in REGIONS}
+        else: data["weather"]=previous.get("weather",{})
     unique=[]
     known_ids=set()
     for x in data["items"]:
+        if not plain_title(x.get("title")) or x.get("region") not in REGIONS: continue
         ident=x.get("tour_id") or x["id"]
         if ident in known_ids: continue
         duplicate=next((y for y in unique if not x.get("start") and not y.get("start")
@@ -575,7 +635,7 @@ def collect(today, previous, offline=False):
     data["items"]=unique
     enrich_courses(data,previous,today,key,blocked,last_call_finished)
     event_count=sum(bool(x.get("start")) for x in data["items"])
-    print(f"수집 결과: 상시 장소 {len(data['items'])-event_count}개 / 주말 행사 {event_count}개")
+    print(f"수집 결과: 상시 장소 {len(data['items'])-event_count}개 / 행사 {event_count}개")
     return data
 
 def main():
