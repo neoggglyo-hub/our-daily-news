@@ -8,6 +8,10 @@ import re
 from html import unescape
 import time
 import socket
+import http.client
+import gzip
+import io
+import ssl
 import xml.etree.ElementTree as ET
 from urllib.error import HTTPError, URLError
 from concurrent.futures import ThreadPoolExecutor
@@ -62,7 +66,7 @@ TOUR_RETRY_DELAY = 3.0
 # User-approved road address, used only to prioritize nearby public places.
 HOME_POINT = {"lat":37.6106603,"lon":126.7027313}
 COURSE_LIMIT = 12             # maximum anchors enriched per scheduled run
-COURSE_CALL_LIMIT = 36        # no retries for supplemental calls
+COURSE_CALL_LIMIT = 36        # includes all supplemental calls
 COURSE_TIME_LIMIT = 85        # seconds; an in-flight request may finish afterwards
 COURSE_CACHE_DAYS = 14
 COURSE_RADIUS_M = 3000
@@ -77,23 +81,54 @@ TOUR_ERROR_LABELS = {
 TRANSIENT_TOUR_CODES = {"01","02","04","05","21","23"}
 
 class TourAPIError(Exception):
-    def __init__(self, label, retryable=False):
+    """Only fixed, safe diagnostic labels may be printed."""
+    def __init__(self, label, retryable=False, code=None, kind="other"):
         super().__init__(label)
         self.label = label
         self.retryable = retryable
+        self.code = code
+        self.kind = kind
+
 
 def normalize_tour_code(value):
     value = str(value if value is not None else "").strip()
-    # Only short numeric provider codes are retained, not arbitrary response text.
     if value.isascii() and value.isdigit() and len(value)<=4:
         return str(int(value)).zfill(2)
     return None
 
+
+# Some gateways return symbolic codes instead of numeric codes. Never print
+# unknown provider strings: the response may contain a secret or URL.
+SYMBOLIC_CODES = {
+    "NORMAL_SERVICE": "00", "NORMAL_SERVICE.": "00", "NORMAL SERVICE": "00", "NORMAL SERVICE.": "00", "NO_ERROR": "00",
+    "APPLICATION_ERROR": "01", "DB_ERROR": "02", "NODATA_ERROR": "03",
+    "NO_DATA": "03", "HTTP_ERROR": "04", "SERVICETIME_OUT": "05",
+    "INVALID_REQUEST_PARAMETER_ERROR": "10", "NO_MANDATORY_REQUEST_PARAMETERS_ERROR": "11",
+    "NO_OPENAPI_SERVICE_ERROR": "12", "SERVICE_ACCESS_DENIED_ERROR": "20",
+    "TEMPORARILY_DISABLE_THE_SERVICEKEY_ERROR": "21",
+    "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR": "22",
+    "LIMITED_NUMBER_OF_SERVICE_REQUESTS_PER_SECOND_EXCEEDS_ERROR": "23",
+    "SERVICE_KEY_IS_NOT_REGISTERED_ERROR": "30", "DEADLINE_HAS_EXPIRED_ERROR": "31",
+    "UNREGISTERED_IP_ERROR": "29",
+}
+GLOBAL_STOP_CODES={"20","22","23","29","30","31"}
+
+
+def normalized_code(value):
+    return normalize_tour_code(value) or SYMBOLIC_CODES.get(str(value or "").strip().upper())
+
+
 def api_error(code):
-    code = normalize_tour_code(code)
+    code = normalized_code(code)
     if code in TOUR_ERROR_LABELS:
-        return TourAPIError(f"API 코드 {code} ({TOUR_ERROR_LABELS[code]})",code in TRANSIENT_TOUR_CODES)
-    return TourAPIError("API 응답 오류 (미등록/비표준 코드)")
+        return TourAPIError(f"API 코드 {code} ({TOUR_ERROR_LABELS[code]})",code in TRANSIENT_TOUR_CODES,code,
+                            "auth" if code in {"20","21","29","30","31"} else "quota" if code in {"22","23"} else "parameter" if code in {"10","11"} else "provider")
+    return TourAPIError(f"API 코드 {code} (미등록 결과 코드)" if code else "API 응답 오류 (알 수 없는 결과 코드)",code=code,kind="provider")
+
+
+def format_error(stage):
+    return TourAPIError("응답 형식 오류 · "+stage,True,kind="format")
+
 
 def gateway_json_code(obj):
     if not isinstance(obj,dict): return None
@@ -102,42 +137,186 @@ def gateway_json_code(obj):
         for head in (envelope.get("header"),envelope.get("cmmMsgHeader"),envelope):
             if not isinstance(head,dict): continue
             for name in ("returnReasonCode","resultCode","errorCode"):
-                if name in head: return normalize_tour_code(head[name])
+                if name in head:
+                    code=normalized_code(head[name])
+                    if code is not None: return code
+            for name in ("returnAuthMsg","resultMsg","errMsg","errorMessage"):
+                if name in head:
+                    code=SYMBOLIC_CODES.get(str(head[name]).strip().upper())
+                    if code is not None: return code
     return None
 
-def gateway_code(raw):
-    # data.go.kr can send XML error envelopes even when _type=json.
-    # Never log the body, full URL, exception message or serviceKey.
-    raw = raw[:65536]
-    if raw.lstrip().startswith(b"<"):
-        if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
-            return None
+
+def xml_tree(node):
+    """Normalize XML namespaces and repeated elements to a JSON-like object."""
+    children=list(node)
+    if not children: return (node.text or "").strip()
+    grouped={}
+    for child in children:
+        key=child.tag.rsplit("}",1)[-1]
+        grouped.setdefault(key,[]).append(xml_tree(child))
+    return {k:values[0] if len(values)==1 else values for k,values in grouped.items()}
+
+
+def decode_payload(raw):
+    if raw.startswith(b"\x1f\x8b"):
         try:
-            root=ET.fromstring(raw)
-            for tag in ("returnReasonCode","resultCode","errorCode"):
-                for el in root.iter():
-                    if el.tag.rsplit("}",1)[-1]==tag:
-                        return normalize_tour_code(el.text)
-        except (ET.ParseError, ValueError):
-            return None
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+                raw=gz.read(3_000_001)
+            if len(raw)>3_000_000: raise format_error("압축 해제 응답 3MB 초과")
+        except (OSError,EOFError):
+            raise format_error("압축 응답 해제 실패") from None
+    if not raw or not raw.strip(): raise format_error("빈 응답")
+    # UTF-8 BOMs appear on some gateways; XML parser handles encoding declarations.
+    stripped=raw.lstrip()
+    if stripped.startswith(b"\xef\xbb\xbf"): stripped=stripped[3:].lstrip()
+    if raw.startswith((b"\xff\xfe",b"\xfe\xff")):
+        try: xml_prefix=raw.decode("utf-16").lstrip().startswith("<")
+        except UnicodeError: xml_prefix=False
+    else: xml_prefix=stripped.startswith(b"<")
+    if xml_prefix:
+        # Guard against entity expansion, including UTF-16 encoded declarations.
+        markup=raw.replace(b"\x00",b"").upper()
+        if b"<!DOCTYPE" in markup or b"<!ENTITY" in markup:
+            raise format_error("안전하지 않은 XML")
+        if re.match(br"<(?:!doctype\s+html|html|head|body)(?:\s|>)",stripped,re.I):
+            raise format_error("HTML 응답")
+        try:
+            node=ET.fromstring(raw)
+        except (ET.ParseError,ValueError,LookupError):
+            raise format_error("XML 파싱 실패") from None
+        tag=node.tag.rsplit("}",1)[-1]
+        if tag.lower()=="html": raise format_error("HTML 응답")
+        return {tag:xml_tree(node)},"XML"
     try:
-        return gateway_json_code(json.loads(raw))
+        return json.loads(raw),"JSON"
     except (ValueError,UnicodeError):
+        # Legacy Korean encodings can be returned by a public-data gateway.
+        try: return json.loads(raw.decode("cp949")),"JSON(CP949)"
+        except (ValueError,UnicodeError): raise format_error("JSON 파싱 실패") from None
+
+
+def gateway_code(raw):
+    # Used only on HTTP error responses; never log body, URL or serviceKey.
+    try:
+        obj,_=decode_payload(raw[:65536])
+        return gateway_json_code(obj)
+    except Exception:
         return None
+
 
 def safe_failure(exc):
     if isinstance(exc,TourAPIError): return exc
     if isinstance(exc,HTTPError):
         status=exc.code
-        return TourAPIError(f"HTTP {status}", status==429 or 500<=status<=599)
+        kind="auth" if status in (401,403) else "quota" if status==429 else "parameter" if status in (400,422) else "provider"
+        return TourAPIError(f"HTTP {status}" + (" · 인증/권한 확인" if kind=="auth" else " · 호출 제한" if kind=="quota" else ""),
+                            status==429 or 500<=status<=599,kind=kind)
     if isinstance(exc,(TimeoutError,socket.timeout)):
-        return TourAPIError("요청 시간 초과",True)
+        return TourAPIError("요청 시간 초과",True,kind="network")
+    if isinstance(exc,ssl.SSLError):
+        return TourAPIError("TLS 연결 오류",True,kind="network")
+    if isinstance(exc,http.client.IncompleteRead):
+        return TourAPIError("응답 전송 중단 (IncompleteRead)",True,kind="network")
+    if isinstance(exc,(http.client.RemoteDisconnected,ConnectionError)):
+        return TourAPIError("서버 연결 종료/재설정",True,kind="network")
     if isinstance(exc,URLError):
-        # URLError.reason may include the credential-bearing URL; never print it.
-        return TourAPIError("네트워크 연결/시간 초과",True)
-    if isinstance(exc,(json.JSONDecodeError,UnicodeError,KeyError,TypeError,ValueError,AttributeError)):
-        return TourAPIError("응답 형식 오류",True)
-    return TourAPIError("수집 처리 오류")
+        return TourAPIError("네트워크 연결/시간 초과",True,kind="network")
+    if isinstance(exc,(http.client.HTTPException,OSError)):
+        return TourAPIError("네트워크 또는 HTTP 전송 오류",True,kind="network")
+    if isinstance(exc,(json.JSONDecodeError,UnicodeError,ET.ParseError)):
+        return format_error("데이터 디코딩 실패")
+    if isinstance(exc,(KeyError,TypeError,ValueError,AttributeError,IndexError)):
+        return format_error(type(exc).__name__)
+    # The type is a fixed local exception class where possible, never str(exc).
+    known_type=next((t.__name__ for t in (NameError,RuntimeError,ArithmeticError,AssertionError,ImportError) if isinstance(exc,t)),None)
+    return TourAPIError("수집 처리 오류 · "+(known_type or "내부 예외"),kind="internal")
+
+
+def stop_provider(error):
+    return error.code in GLOBAL_STOP_CODES or error.kind in ("auth","quota")
+
+
+def fetch_public(url,params,timeout=12):
+    """Read bounded bytes from official HTTPS endpoints, with safe HTTP diagnostics."""
+    try:
+        with urlopen(Request(url+"?"+urlencode(params),headers={
+            "User-Agent":"OurDailyNews/1.0","Accept":"application/json, application/xml, text/xml, */*",
+            "Accept-Encoding":"identity"}),timeout=timeout) as response:
+            if urlsplit(response.geturl()).scheme!="https":
+                raise TourAPIError("HTTPS 응답이 아님",kind="network")
+            raw=response.read(3_000_001)
+            if len(raw)>3_000_000: raise format_error("응답 크기 3MB 초과")
+    except HTTPError as exc:
+        try: code=gateway_code(exc.read(65536))
+        except Exception: code=None
+        if code=="03": return {"response":{"header":{"resultCode":"03"},"body":{"totalCount":0,"items":[]}}},"오류코드 03"
+        if code and code!="00": raise api_error(code) from None
+        raise safe_failure(exc) from None
+    except (OSError,http.client.HTTPException) as exc:
+        raise safe_failure(exc) from None
+    obj,fmt=decode_payload(raw)
+    code=gateway_json_code(obj)
+    if code=="03": return {"response":{"header":{"resultCode":"03"},"body":{"totalCount":0,"items":[]}}},fmt
+    if code and code!="00": raise api_error(code)
+    return obj,fmt
+
+
+def to_count(value):
+    if isinstance(value,bool): raise format_error("전체 건수 값")
+    try:
+        n=int(str(value).strip())
+        if n<0: raise ValueError
+        return n
+    except (ValueError,TypeError):
+        raise format_error("전체 건수 값") from None
+
+
+def item_rows(value,row_keys,depth=0):
+    """Flatten documented item/object/list variants but reject unknown schemas."""
+    if depth>5: raise format_error("목록 중첩 깊이")
+    if value is None or value=="": return []
+    if isinstance(value,list):
+        out=[]
+        invalid=0
+        for v in value:
+            try: out.extend(item_rows(v,row_keys,depth+1))
+            except TourAPIError: invalid+=1
+        if invalid: raise format_error("목록 항목 구조")
+        return out
+    if isinstance(value,dict):
+        if any(k in value for k in row_keys): return [value]
+        if not value: return []
+        for k in ("item","items","row","rows","record","records"):
+            if k in value: return item_rows(value[k],row_keys,depth+1)
+    raise format_error("목록 구조")
+
+
+def parse_public_rows(obj,row_keys,allow_headerless=False):
+    """Return (rows, total or None, pageSize or None), never confuse unknown with empty."""
+    code=gateway_json_code(obj)
+    if code=="03": return [],0,None
+    if code and code!="00": raise api_error(code)
+    if not isinstance(obj,dict): raise format_error("최상위 객체")
+    response=obj.get("response",obj)
+    if not isinstance(response,dict): raise format_error("response 객체")
+    header=response.get("header")
+    if code is None and header is not None: raise format_error("header 결과 코드")
+    if code is None and not allow_headerless: raise format_error("결과 코드 없음")
+    body=response.get("body",response if allow_headerless else None)
+    if not isinstance(body,dict): raise format_error("body 객체")
+    total=next((to_count(body[k]) for k in ("totalCount","total_count","total") if k in body and body[k] not in (None,"")),None)
+    page_size=next((to_count(body[k]) for k in ("numOfRows","pageSize","page_size") if k in body and body[k] not in (None,"")),None)
+    container=next((body[k] for k in ("items","item","rows","row","records","record") if k in body),None)
+    if not any(k in body for k in ("items","item","rows","row","records","record")):
+        if total==0 and code=="00": return [],0,page_size
+        raise format_error("items 항목 없음")
+    rows=item_rows(container,row_keys)
+    if code is None and not rows: raise format_error("성공 코드 없는 빈 목록")
+    if total==0 and rows: raise format_error("전체 건수와 목록 불일치")
+    if total is not None and total<len(rows): raise format_error("전체 건수와 목록 불일치")
+    return rows,total,page_size
+
 
 # Stable evergreen suggestions; budgets are planning allowances, not venue prices.
 SEEDS = [
@@ -196,33 +375,17 @@ def tour_day(s):
     except (ValueError,TypeError): return ""
 
 def get_json(url, params=None):
-    is_tour=url.startswith(TOUR+"/")
+    if url.startswith(TOUR+"/"):
+        obj,_=fetch_public(url,params or {},timeout=12)
+        return obj
     if params: url += "?" + urlencode(params)
-    try:
-        with urlopen(Request(url,headers={"User-Agent":"OurDailyNews/1.0"}),timeout=12) as r:
-            if urlsplit(r.geturl()).scheme != "https": raise ValueError("HTTPS required")
-            data=r.read(3_000_001)
-            if len(data)>3_000_000: raise ValueError("response limit")
-    except HTTPError as exc:
-        if is_tour:
-            try: code=gateway_code(exc.read(65536))
-            except Exception: code=None
-            if code=="03":
-                return {"response":{"header":{"resultCode":"03"},"body":{"totalCount":0,"items":""}}}
-            if code and code!="00": raise api_error(code) from None
-            raise safe_failure(exc) from None
-        raise
-    if is_tour and data.lstrip().startswith(b"<"):
-        code=gateway_code(data)
-        if code=="03":
-            return {"response":{"header":{"resultCode":"03"},"body":{"totalCount":0,"items":""}}}
-        if code and code!="00": raise api_error(code)
-        raise TourAPIError("JSON 대신 XML 응답 수신 (형식 확인 필요)",True)
-    try:
-        return json.loads(data)
-    except (ValueError,UnicodeError):
-        if is_tour: raise TourAPIError("JSON 응답 분석 실패",True) from None
-        raise
+    with urlopen(Request(url,headers={"User-Agent":"OurDailyNews/1.0"}),timeout=12) as r:
+        if urlsplit(r.geturl()).scheme != "https": raise ValueError("HTTPS required")
+        # A complete nationwide cache can exceed 3 MB; allow a bounded 15 MB.
+        limit=15_000_000 if urlsplit(url).path.endswith("/date_data.json") else 3_000_000
+        raw=r.read(limit+1)
+        if len(raw)>limit: raise format_error("응답 크기 초과")
+    return json.loads(raw)
 
 def seeds():
     return [dict(id=i,region=r,title=t,category=c,setting=s,area=a,plan=p,budget=b,
@@ -268,17 +431,8 @@ def events(region, sat, sun, key):
         MobileApp="OurDailyNews",_type="json",**where,
         eventStartDate=(sat-timedelta(days=180)).strftime("%Y%m%d"),
         numOfRows=100,pageNo=1,arrange="C"))
-    code=gateway_json_code(raw)
-    if code=="03": return [],False
-    if code and code!="00": raise api_error(code)
-    response=raw["response"]
-    result=normalize_tour_code(response["header"]["resultCode"])
-    if result=="03": return [],False
-    if result!="00": raise api_error(response["header"]["resultCode"])
-    body=response["body"]
-    items=body.get("items") or {}
-    items=items.get("item",[]) if isinstance(items,dict) else []
-    if isinstance(items,dict): items=[items]
+    items,total,_=parse_public_rows(raw,("contentid","title"))
+    if not items and total: raise format_error("행사 목록 비어 있음")
     out=[]
     for x in items:
         start,end=tour_day(x.get("eventstartdate")),tour_day(x.get("eventenddate"))
@@ -291,18 +445,18 @@ def events(region, sat, sun, key):
              area=clean(x.get("addr1")),plan="행사 관람 · 근처 카페 · 식사",
              budget=None,source="한국관광공사 TourAPI",start=start,end=end,tour_id=ident,
              reason=event_reason(title),place_type="15",**coords(x)))
-    return out[:30], int(body.get("totalCount",0) or 0)>100
+    return out[:30], (total or len(items))>100
 
 def tour_items(endpoint,key,**params):
     raw=get_json(TOUR+"/"+endpoint,dict(serviceKey=unquote(key),MobileOS="ETC",
         MobileApp="OurDailyNews",_type="json",**params))
-    code=gateway_json_code(raw)
-    if code=="03": return []
-    if code!="00": raise api_error(code)
-    body=raw["response"]["body"]
-    items=body.get("items") or {}
-    items=items.get("item",[]) if isinstance(items,dict) else []
-    return [items] if isinstance(items,dict) else items
+    row_keys=("contentid","title","infoname","infotext","parking","parkingculture","parkingfood",
+              "parkingfee","parkingfeefood","infocenter","infocenterculture","infocenterfood","eventplace",
+              "usetime","usetimeculture","opentimefood","restdate","restdateculture","restdatefood")
+    rows,total,_=parse_public_rows(raw,row_keys)
+    if not rows and total: raise format_error("관광 목록 비어 있음")
+    return rows
+
 
 def places(region,kind,key,week_number):
     category,setting,plan,reason=PLACE_TYPES[kind]
@@ -365,19 +519,21 @@ def parking_info(x,key,call):
     kind=x.get("seed_type") or x.get("place_type") or ("15" if x.get("start") else "")
     if kind not in ("12","14","15","39") or not str(x.get("tour_id","")).isdigit():
         return None
-    rows=call(lambda:tour_items("detailIntro2",key,contentId=x["tour_id"],contentTypeId=kind))
+    rows=call(lambda:tour_items("detailIntro2",key,contentId=x["tour_id"],contentTypeId=kind,numOfRows=10,pageNo=1),"주차 기본")
     intro=rows[0] if rows and isinstance(rows[0],dict) else {}
     parking=safe_text(intro.get({"12":"parking","14":"parkingculture","15":"parking","39":"parkingfood"}[kind]))
     fee=safe_text(intro.get("parkingfee") or intro.get("parkingfeefood"))
     if not fee and parking and re.search(r"무료|유료|[0-9,]+\s*원",parking):
         fee=parking
+    partial=False
     # Tourism and events often report rates only in repeatable information.
     if not fee and kind in ("12","14","15"):
         try:
-            info=call(lambda:tour_items("detailInfo2",key,contentId=x["tour_id"],contentTypeId=kind))
+            info=call(lambda:tour_items("detailInfo2",key,contentId=x["tour_id"],contentTypeId=kind,numOfRows=100,pageNo=1),"주차 상세")
         except Exception:
             # Keep successfully fetched introduction even if optional fee lookup fails.
             info=[]
+            partial=True
         for row in info:
             name=safe_text(row.get("infoname"))
             value=safe_text(row.get("infotext"))
@@ -387,11 +543,11 @@ def parking_info(x,key,call):
             else:
                 parking=parking or value
                 if not fee and re.search(r"무료|유료|[0-9,]+\s*원",value): fee=value
-    return {"availability":parking,"fee":fee}
+    return {"availability":parking,"fee":fee,"partial":partial}
 
 def nearby_food(x,key,call):
     rows=call(lambda:tour_items("locationBasedList2",key,contentTypeId=39,
-        mapX=x["lon"],mapY=x["lat"],radius=COURSE_RADIUS_M,numOfRows=100,pageNo=1,arrange="E"))
+        mapX=x["lon"],mapY=x["lat"],radius=COURSE_RADIUS_M,numOfRows=100,pageNo=1,arrange="E"),"주변 음식점")
     out=[]
     seen=set()
     for row in rows:
@@ -423,8 +579,8 @@ def nearby_food(x,key,call):
         else: meal=None
     return [y for y in (meal,cafe) if y is not None]
 
-def fresh_stamp(value,today):
-    try: return 0 <= (today-date.fromisoformat(value)).days < COURSE_CACHE_DAYS
+def fresh_stamp(value,today,days=COURSE_CACHE_DAYS):
+    try: return 0 <= (today-date.fromisoformat(value)).days < days
     except (ValueError,TypeError): return False
 
 def enrich_courses(data,previous,today,key,blocked,last_call_finished):
@@ -436,28 +592,36 @@ def enrich_courses(data,previous,today,key,blocked,last_call_finished):
         if x.get("tour_id") and x.get("tour_id")!=old.get("tour_id"): continue
         if distance_km(x,old)>0.1: continue
         for field in ("parking","parking_checked","nearby","nearby_checked"):
-            if field in old: x[field]=old[field]
+            if field in old and field not in x: x[field]=old[field]
         if isinstance(x.get("nearby"),list):
             valid=[y for y in x["nearby"] if isinstance(y,dict) and plain_title(y.get("title"))]
             if len(valid)!=len(x["nearby"]): x.pop("nearby_checked",None)
             x["nearby"]=valid
     calls=0
     start=time.monotonic()
-    def call(fn):
+    stage_failures={}
+    stage_skips=set()
+    def call(fn,stage):
         nonlocal calls,last_call_finished,blocked
         if blocked or calls>=COURSE_CALL_LIMIT or time.monotonic()-start>=COURSE_TIME_LIMIT:
             raise TourAPIError("추가정보 수집 한도 도달")
+        if stage in stage_skips:
+            raise TourAPIError(stage+" · 연속 오류로 이번 실행 조회 생략")
         if last_call_finished is not None:
             delay=TOUR_INTERVAL-(time.monotonic()-last_call_finished)
             if delay>0: time.sleep(delay)
         calls+=1
         try:
-            return fn()
+            result=fn()
+            stage_failures[stage]=0
+            return result
         except Exception as exc:
             err=safe_failure(exc)
-            if any(err.label.startswith("API 코드 "+code+" ") for code in ("20","22","23","29","30","31")) or err.retryable:
-                blocked=True
-            print("코스 추가정보 조회: "+err.label)
+            if stop_provider(err): blocked=True
+            stage_failures[stage]=stage_failures.get(stage,0)+1
+            if stage_failures[stage]>=2: stage_skips.add(stage)
+            print(f"코스 추가정보 [{stage}]: {err.label}")
+            if stage in stage_skips: print(f"코스 추가정보 [{stage}]: 연속 2회 오류 · 이번 실행 해당 조회만 중단")
             raise err
         finally:
             last_call_finished=time.monotonic()
@@ -488,8 +652,10 @@ def enrich_courses(data,previous,today,key,blocked,last_call_finished):
                 try:
                     value=parking_info(x,key,call)
                     if value is not None:
-                        x["parking"]=value
-                        x["parking_checked"]=today.isoformat()
+                        partial=value.pop("partial",False)
+                        prior=x.get("parking") if isinstance(x.get("parking"),dict) else {}
+                        x["parking"]={k:(value.get(k) or (prior or {}).get(k,"")) for k in ("availability","fee")} if partial else value
+                        if not partial: x["parking_checked"]=today.isoformat()
                 except Exception: pass
     data["course_calls"]=calls
     data["course_status"]={"nearby":sum(bool(x.get("nearby_checked")) for x in data["items"]),
@@ -523,26 +689,8 @@ def local_credentials(feed,tour_key):
     return (key,name) if key else (tour_key,"TOUR_API_KEY")
 
 def local_payload(url, params):
-    # All endpoints are fixed official HTTPS endpoints. Never log URLs or keys.
-    try:
-        with urlopen(Request(url+"?"+urlencode(params), headers={"User-Agent":"OurDailyNews/1.0"}),timeout=8) as response:
-            if urlsplit(response.geturl()).scheme!="https": raise ValueError("HTTPS required")
-            raw=response.read(3_000_001)
-            if len(raw)>3_000_000: raise ValueError("response too large")
-    except HTTPError as exc:
-        try: code=gateway_code(exc.read(65536))
-        except Exception: code=None
-        if code=="03": return {"response":{"header":{"resultCode":"03"}}}
-        if code and code!="00": raise api_error(code) from None
-        raise safe_failure(exc) from None
-    code=gateway_code(raw)
-    if code=="03": return {"response":{"header":{"resultCode":"03"}}}
-    if code and code!="00": raise api_error(code)
-    if raw.lstrip().startswith(b"<"):
-        if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
-            raise ValueError("unsupported XML")
-        return ET.fromstring(raw)
-    return json.loads(raw)
+    obj,fmt=fetch_public(url,params,timeout=10)
+    return obj,fmt
 
 
 def local_day(value):
@@ -594,70 +742,109 @@ def local_event(feed,row,today,last):
     if parking: x["parking"]=parking
     return x
 
-def local_page(feed,key,page,today,last):
-    name,url,_=LOCAL_FEEDS[feed]
-    params=dict(serviceKey=unquote(key),pageNo=page,numOfRows=500,type="json")
-    raw=local_payload(url,params)
-    # Standard datasets may return XML despite requesting JSON.
-    if isinstance(raw,ET.Element):
-        code=raw.findtext(".//resultCode")
-        if code in ("03","3"): return [],0,0
-        if code not in ("00","0","0000"): raise api_error(code)
-        body=raw.find(".//body")
-        if body is None: raise ValueError("missing standard body")
-        total=int(body.findtext("totalCount") or "0")
-        rows=[{c.tag:c.text or "" for c in node} for node in body.findall(".//item")]
-    else:
-        response=raw["response"]
-        code=str(response["header"]["resultCode"])
-        if code in ("03","3"): return [],0,0
-        if code not in ("00","0","0000"): raise api_error(code)
-        body=response["body"]
-        total=int(body.get("totalCount") or 0)
-        rows=body.get("items") or []
-        if isinstance(rows,dict): rows=rows.get("item") or []
-        if isinstance(rows,dict): rows=[rows]
-    if not isinstance(rows,list) or (total and not rows and page==1): raise ValueError("unrecognized standard rows")
+def local_page(feed,key,page,today,last,page_size=500,request_type="json"):
+    _,url,_=LOCAL_FEEDS[feed]
+    params=dict(serviceKey=unquote(key),pageNo=page,numOfRows=page_size,type=request_type)
+    raw,fmt=local_payload(url,params)
+    names=("fstvlNm",) if feed=="festival" else ("eventNm",)
+    try:
+        rows,total,reported_size=parse_public_rows(raw,names,allow_headerless=True)
+    except TourAPIError as exc:
+        # The format label is internally generated, not response-provided text.
+        raise TourAPIError(f"{exc.label} · {fmt}",exc.retryable,exc.code,exc.kind) from None
+    if rows and not any(isinstance(row,dict) and any(k in row for k in names) for row in rows):
+        raise format_error("행사명 필드 없음")
+    if not rows and total and (page==1 or (page-1)*page_size<total):
+        raise format_error("조회 범위 내 목록 비어 있음")
     result=[x for row in rows if isinstance(row,dict) and (x:=local_event(feed,row,today,last))]
-    # Some APIs clamp page size; use returned size on the first page instead of
-    # assuming the requested number of rows. For later pages use total and count.
-    return result,total,len(rows)
+    # Respect the server's reported page size, or infer a clamp only on a non-final full page.
+    actual=reported_size if reported_size and reported_size<=page_size else page_size
+    if page==1 and len(rows) and total is not None and total>len(rows):
+        actual=min(actual,len(rows))
+    actual=max(1,actual)
+    print(f"{feed} 응답: {fmt} / 페이지 {page} / 원본 {len(rows)}건 / 기간·지역 일치 {len(result)}건")
+    return result,total,len(rows),actual
+
+
+LOCAL_PARSER_VERSION=3
+LOCAL_PAGE_SIZE=500
+LOCAL_FALLBACK_PAGE_SIZE=100
+
+def cached_local_rows(feed,old,today,last):
+    if not isinstance(old,dict): return []
+    rows=old.get("items",[])
+    if not isinstance(rows,list): return []
+    return [x for x in rows if isinstance(x,dict) and x.get("local_feed")==feed
+            and isinstance(x.get("id"),str) and plain_title(x.get("title")) and x.get("region") in METRO
+            and day(x.get("start")) and day(x.get("end")) and x["start"]<=last.isoformat() and x["end"]>=today.isoformat()
+            and fresh_stamp(x.get("local_seen"),today,LOCAL_CACHE_DAYS)]
+
 
 def local_feed_refresh(feed,key,today,last,previous,manual_retry=False):
     old=previous.get("local_events_cache",{}).get(feed,{})
-    old_rows=[x for x in old.get("items",[]) if isinstance(x,dict) and x.get("local_feed")==feed
-              and plain_title(x.get("title")) and x.get("region") in METRO and day(x.get("start")) and day(x.get("end"))
-              and x["start"]<=last.isoformat() and x["end"]>=today.isoformat()
-              and day(x.get("local_seen")) and 0<=(today-date.fromisoformat(x["local_seen"])).days<LOCAL_CACHE_DAYS]
-    # 수동 재실행에서는 당일 실패한 API만 다시 조회 (성공한 데이터는 재사용).
-    # 인증키를 변경했더라도 당일 실패가 무조건 캐시되지 않게 합니다.
-    if old.get("attempted")==today.isoformat() and (not manual_retry or old.get("status") in LOCAL_OK_STATUSES):
+    if not isinstance(old,dict): old={}
+    old_rows=cached_local_rows(feed,old,today,last)
+    # Recheck once on upgrade, even if v8.2 failed earlier today.
+    current_parser=old.get("parser_version")==LOCAL_PARSER_VERSION
+    if current_parser and old.get("attempted")==today.isoformat() and (not manual_retry or (old.get("status") in LOCAL_OK_STATUSES and not old.get("failed_page"))):
         return {**old,"items":old_rows}
-    if not key:
-        return dict(items=old_rows,status="미설정",attempted=today.isoformat(),next_page=1,calls=0)
-    # Two pages maximum per source. Standard data rotates across days.
-    page=max(1,min(100000,int(old.get("next_page",1) or 1)))
+    request_type=old.get("request_type") if current_parser and old.get("request_type") in ("json","xml") else "json"
+    size=old.get("page_size",LOCAL_PAGE_SIZE) if current_parser else LOCAL_PAGE_SIZE
+    if type(size) is not int or not 1<=size<=LOCAL_PAGE_SIZE: size=LOCAL_PAGE_SIZE
+    page=old.get("next_page",1) if current_parser else 1
+    if type(page) is not int or not 1<=page<=100000: page=1
     seen={x["id"]:x for x in old_rows}
     calls=0
-    status="일부 수집"
-    try:
-        for _ in range(2):
+    status="미설정"
+    successful=0
+    failed_page=False
+    if key:
+        status="일부 수집"
+        while calls<2:
             calls+=1
-            rows,total,count=local_page(feed,key,page,today,last)
-            if page==1 and total<=count:
-                seen={}
-            seen.update({x["id"]:x for x in rows})
-            if count==0 or (page==1 and total<=count) or (page>1 and count and page*count>=total):
-                page=1
-                status="수집 완료" if calls==1 and total<=count else "순차 수집"
+            try:
+                rows,total,count,actual=local_page(feed,key,page,today,last,size,request_type)
+                successful+=1
+                # A confirmed complete dataset may replace prior rows. Partial pages never do.
+                if page==1 and total is not None and total<=count: seen={}
+                seen.update({x["id"]:x for x in rows})
+                if actual!=size:
+                    # Clamp changes page boundaries: restart at page 1 if not already there.
+                    size=actual
+                    if page>1:
+                        page=1
+                        status="순차 수집"
+                        break
+                finished=(count==0 or (total is not None and (page-1)*size+count>=total)
+                          or (total is None and count<size))
+                if finished:
+                    status="수집 완료" if page==1 else "순차 수집"
+                    page=1
+                    break
+                status="순차 수집"
+                page+=1
+            except Exception as exc:
+                err=safe_failure(exc)
+                print(f"{feed} 추가 문화행사 오류 [요청 {calls}/2 · {request_type.upper()} · 페이지 {page}]: {err.label}")
+                # Only retry an appropriate failure, within the same original two-call budget.
+                if calls<2 and not successful and (err.kind in ("format","parameter") or err.retryable) and not stop_provider(err):
+                    if err.kind in ("format","parameter"):
+                        request_type="xml" if request_type=="json" else "json"
+                        size=LOCAL_FALLBACK_PAGE_SIZE
+                        page=1
+                        print(f"{feed}: {request_type.upper()} / {size}건 방식으로 1회 재시도")
+                    else:
+                        time.sleep(1)
+                        print(f"{feed}: 일시적 연결 오류로 1회 재시도")
+                    continue
+                failed_page=True
+                status="일부 수집" if successful else ("이전 자료 · API 확인 필요" if seen else "API 이용권한/연결 확인 필요")
                 break
-            page+=1
-    except Exception as exc:
-        status="이전 자료 · API 확인 필요" if seen else "API 이용권한/연결 확인 필요"
-        print(f"{feed} 추가 문화행사 오류: {safe_failure(exc).label}")
     items=sorted(seen.values(),key=lambda x:(distance_km(x,HOME_POINT),x["start"],x["title"]))[:LOCAL_LIMIT]
     print(f"{feed} 추가 문화행사: {status} / {len(items)}건 / {calls}회")
-    return dict(items=items,status=status,attempted=today.isoformat(),next_page=page,calls=calls)
+    return dict(items=items,status=status,attempted=today.isoformat(),next_page=page,calls=calls,
+                parser_version=LOCAL_PARSER_VERSION,request_type=request_type,page_size=size,failed_page=failed_page)
+
 
 def collect_local_events(today,last,previous,key):
     # Independent requests in parallel, at most two sequential per feed.
@@ -673,9 +860,12 @@ def collect_local_events(today,last,previous,key):
             try: cache[feed]=job.result()
             except Exception:
                 print(f"{feed} 추가 문화행사: 수집 실패")
-                cache[feed]=dict(items=[],status="수집 실패",attempted=today.isoformat(),next_page=1,calls=0)
+                old=previous.get("local_events_cache",{}).get(feed,{})
+                kept=cached_local_rows(feed,old,today,last)
+                cache[feed]=dict(items=kept,status="이전 자료 · API 확인 필요" if kept else "수집 실패",
+                                 attempted=today.isoformat(),next_page=1,calls=0,parser_version=LOCAL_PARSER_VERSION)
     ok=sum(v["status"] in LOCAL_OK_STATUSES for v in cache.values())
-    print(f"추가 공공 문화행사 조회: {ok}/{len(LOCAL_FEEDS)}개 완료 (v8.2)")
+    print(f"추가 공공 문화행사 조회: {ok}/{len(LOCAL_FEEDS)}개 완료 (v8.3)")
     return cache
 
 def same_event(a,b):
@@ -694,6 +884,41 @@ def merge_event(a,b):
     a["sources"]=[v for v in labels if v]
 
 
+def offline_collect(data,previous,today,last):
+    """Keep only still-usable previous public candidates if this run falls back."""
+    items={x["id"]:x for x in data["items"]}
+    for x in previous.get("items",[]):
+        if not isinstance(x,dict) or not isinstance(x.get("id"),str) or not plain_title(x.get("title")) or x.get("region") not in REGIONS:
+            continue
+        if x.get("local_feed") and x["local_feed"] not in LOCAL_FEEDS: continue
+        if x.get("start"):
+            if not day(x.get("start")) or not day(x.get("end")) or x["start"]>last.isoformat() or x["end"]<today.isoformat():
+                continue
+            if x.get("local_feed") and not fresh_stamp(x.get("local_seen"),today,LOCAL_CACHE_DAYS): continue
+        items[x["id"]]=x
+    data["items"]=list(items.values())
+    data["weather"]={r:{d:v for d,v in previous.get("weather",{}).get(r,{}).items() if d>=today.isoformat()}
+                     for r in REGIONS if r not in METRO or previous.get("weather_basis")==WEATHER_BASIS}
+    data["events_status"]={r:"이전 자료" if any(x.get("start") and not x.get("local_feed") and (x["region"]==r if r!="전국" else x["region"] not in METRO) for x in data["items"]) else "미확인" for r in (*METRO,"전국")}
+    data["places_refreshed"]=dict(previous.get("places_refreshed",{}))
+    data["places_status"]={k:"이전 자료" for k in previous.get("places_status",{})}
+    cache={}
+    for feed in LOCAL_FEEDS:
+        old=previous.get("local_events_cache",{}).get(feed,{})
+        if not isinstance(old,dict): old={}
+        kept=cached_local_rows(feed,old,today,last)
+        cache[feed]={**old,"items":kept,"status":"이전 자료 · API 확인 필요" if kept else "미확인","attempted":"","calls":0}
+    data["local_events_cache"]=cache
+    data["local_events_status"]={f:v["status"] for f,v in cache.items()}
+    data["local_event_count"]=sum(bool(x.get("local_feed") or x.get("sources")) for x in data["items"] if x.get("start"))
+    append_verified_events(data,today,last)
+    data["course_calls"]=0
+    data["course_status"]={"nearby":sum(bool(x.get("nearby_checked")) for x in data["items"]),
+                           "parking":sum(bool(x.get("parking_checked")) for x in data["items"])}
+    print(f"오프라인 보호 모드: 이전 공개 자료 및 기본 후보 {len(data['items'])}개 유지 · 신규 API 호출 없음")
+    return data
+
+
 def collect(today, previous, offline=False):
     sat,sun=today,today+timedelta(days=EVENT_DAYS-1)
     stamp=datetime.now(KST).isoformat(timespec="seconds")
@@ -701,7 +926,7 @@ def collect(today, previous, offline=False):
               weather={},weather_basis=WEATHER_BASIS,events_schema=EVENT_SCHEMA,events_status={},places_status={},places_refreshed={},event_window=[sat.isoformat(),sun.isoformat()],catalog_week=f"{today.isocalendar().year}-{today.isocalendar().week:02}",catalog_version=2,items=seeds(),weather_source="Open-Meteo")
     key=os.getenv("TOUR_API_KEY","").strip()
     if offline:
-        data["events_status"]={r:"미설정" for r in (*METRO,"전국")}; append_verified_events(data,today,sun); return data
+        return offline_collect(data,previous,today,sun)
     print(f"데이트 행사 조회: {sat.isoformat()} ~ {sun.isoformat()} / "
           + ("TOUR_API_KEY 설정됨 (값 비공개)" if key else "TOUR_API_KEY 미설정"))
     same=previous.get("date")==data["date"] and previous.get("event_window")==data["event_window"]
@@ -738,7 +963,7 @@ def collect(today, previous, offline=False):
                 except Exception as exc:
                     error=safe_failure(exc)
                     print(f"{r} 관광 행사 API 수집 실패 [{attempt}/2]: {error.label}")
-                    if any(error.label.startswith("API 코드 "+c+" ") for c in ("20","22","29","30","31")): blocked=True
+                    if stop_provider(error): blocked=True
                     if not error.retryable or attempt==2:
                         data["events_status"][r]="연결 실패"
                         break
@@ -749,7 +974,7 @@ def collect(today, previous, offline=False):
         for item in previous.get("items",[]):
             if item.get("start") and not item.get("local_feed") and plain_title(item.get("title")) and item.get("end","")>=today.isoformat() and item.get("start","")<=sun.isoformat():
                 r=item.get("region"); status=data["events_status"].get(r if r in METRO else "전국")
-                if status not in ("수집 완료","일부 수집"): data["items"].append(item)
+                if status!="수집 완료": data["items"].append(item)
         # Weekly catalog cache; no additional AI calls or new API keys.
         def catalog_call(fn):
             nonlocal last_call_finished, blocked
@@ -762,7 +987,7 @@ def collect(today, previous, offline=False):
                 except Exception as exc:
                     error=safe_failure(exc)
                     print("상시 장소 API: "+error.label)
-                    if any(error.label.startswith("API 코드 "+c+" ") for c in ("20","22","29","30","31")): blocked=True
+                    if stop_provider(error): blocked=True
                     if not error.retryable or attempt: raise error
                     time.sleep(TOUR_RETRY_DELAY)
                 finally:
@@ -772,6 +997,7 @@ def collect(today, previous, offline=False):
         week=data["catalog_week"]
         national_calls=0
         national_started=None
+        national_failures=0
         # First cover all 17 regions with tourist places; then culture and food.
         tasks=[(r,k) for r in METRO for k in PLACE_TYPES]+[(r,k) for k in PLACE_TYPES for r in REGIONS if r not in METRO]
         # Missing/stale national groups before recently collected ones, preserving prior lists.
@@ -788,7 +1014,7 @@ def collect(today, previous, offline=False):
                 data["items"].extend(old); data["places_status"][label]="수집 완료"; continue
             national=r not in METRO
             if national and national_started is None: national_started=time.monotonic()
-            allowed=not national or (national_calls<NATIONAL_LIST_LIMIT and time.monotonic()-national_started<NATIONAL_TIME_LIMIT)
+            allowed=not national or (national_calls<NATIONAL_LIST_LIMIT and national_failures<3 and time.monotonic()-national_started<NATIONAL_TIME_LIMIT)
             if key and not blocked and allowed:
                 try:
                     if national:
@@ -802,13 +1028,15 @@ def collect(today, previous, offline=False):
                     else:
                         rows=catalog_call(lambda: places(r,kind,key,today.isocalendar().week))
                     data["items"].extend(rows)
+                    if national: national_failures=0
                     data["places_refreshed"][label]=week
                     data["places_status"][label]="수집 완료"
                     print(f"{label} 상시 장소: {len(rows)}건")
                     continue
                 except Exception as exc:
                     err=safe_failure(exc)
-                    if national and (err.retryable or any(err.label.startswith("API 코드 "+c+" ") for c in ("20","22","23","29","30","31"))): blocked=True
+                    if stop_provider(err): blocked=True
+                    if national: national_failures+=1
                     if national: print(f"{label} 전국 추가 조회: {err.label}")
             data["items"].extend(old)
             data["places_status"][label]="이전 자료" if old else "미확인"
@@ -862,18 +1090,42 @@ def collect(today, previous, offline=False):
     print(f"수집 결과: 상시 장소 {len(data['items'])-event_count}개 / 행사 {event_count}개")
     return data
 
+def valid_previous(obj):
+    return isinstance(obj,dict) and obj.get("version")==1 and isinstance(obj.get("items"),list) and all(
+        isinstance(obj.get(k,{}),dict) for k in ("weather","local_events_cache","events_status","places_status","places_refreshed"))
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--offline",action="store_true")
     args=parser.parse_args()
     prev={}
     base=os.getenv("PAGES_BASE_URL","").rstrip("/")
-    if not args.offline and urlsplit(base).scheme=="https":
-        try:
-            prev=get_json(base+"/date_data.json",{"refresh":os.getenv("GITHUB_RUN_ID","")})
-            if not isinstance(prev,dict) or prev.get("version")!=1: prev={}
-        except Exception: print("이전 데이트 파일 없음 또는 조회 실패")
+    snapshot=ROOT/".date_previous.json"
+    # Normal run reads the previously published snapshot. If a later failure
+    # invokes --offline, restore those bytes without another network request.
+    if not args.offline:
+        try: snapshot.unlink(missing_ok=True)
+        except OSError: pass
+        if urlsplit(base).scheme=="https":
+            try:
+                candidate=get_json(base+"/date_data.json",{"refresh":os.getenv("GITHUB_RUN_ID","")})
+                if valid_previous(candidate):
+                    prev=candidate
+                    snapshot_tmp=snapshot.with_suffix(".tmp")
+                    snapshot_tmp.write_text(json.dumps(prev,ensure_ascii=False),encoding="utf-8")
+                    snapshot_tmp.replace(snapshot)
+            except Exception as exc: print("이전 데이트 자료 조회/보관 실패: "+safe_failure(exc).label)
+    else:
+        for path in (snapshot,ROOT/"date_data.json"):
+            try:
+                candidate=json.loads(path.read_text(encoding="utf-8"))
+                if valid_previous(candidate):
+                    prev=candidate
+                    break
+            except (OSError,ValueError,TypeError): pass
     today=datetime.now(KST).date()
+    print("===== 데이트 추천 v8.3 · AI 미사용 =====")
     data=collect(today,prev,args.offline)
     out=ROOT/"date_data.json"
     tmp=out.with_suffix(".tmp")
