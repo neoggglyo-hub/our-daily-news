@@ -504,24 +504,46 @@ def append_verified_events(data,today,last):
 
 
 # Additional free public feeds, using the existing data.go.kr key. Independent
-# of TourAPI failures/quotas. At most 10 extra requests per calendar day.
+# of TourAPI failures/quotas. At most 4 extra requests per automatic day.
 LOCAL_FEEDS = {
     "festival": ("지자체 문화축제", "https://api.data.go.kr/openapi/tn_pubr_public_cltur_fstvl_api", "https://www.data.go.kr/data/15013104/standard.do"),
     "performance": ("지자체 공연행사", "https://api.data.go.kr/openapi/tn_pubr_public_pblprfr_event_info_api", "https://www.data.go.kr/data/15013106/standard.do"),
-    **{f"culture-{r}": ("한국문화정보원 문화포털", "https://apis.data.go.kr/B553457/cultureinfo/area2", "https://www.culture.go.kr/portal/main/contents.do?menuNo=200155") for r in METRO},
 }
 LOCAL_LIMIT=100 # maximum retained events per feed (after applying region/date filters)
 LOCAL_CACHE_DAYS=14
+LOCAL_OK_STATUSES={"수집 완료","순차 수집","일부 수집"}
+LOCAL_KEY_NAMES={
+    "festival":"CULTURE_FESTIVAL_API_KEY",
+    "performance":"CULTURE_PERFORMANCE_API_KEY",
+}
+
+def local_credentials(feed,tour_key):
+    name=LOCAL_KEY_NAMES[feed]
+    key=os.getenv(name,"").strip()
+    return (key,name) if key else (tour_key,"TOUR_API_KEY")
 
 def local_payload(url, params):
     # All endpoints are fixed official HTTPS endpoints. Never log URLs or keys.
-    with urlopen(Request(url+"?"+urlencode(params), headers={"User-Agent":"OurDailyNews/1.0"}),timeout=8) as response:
-        if urlsplit(response.geturl()).scheme!="https": raise ValueError("HTTPS required")
-        raw=response.read(3_000_001)
-        if len(raw)>3_000_000: raise ValueError("response too large")
+    try:
+        with urlopen(Request(url+"?"+urlencode(params), headers={"User-Agent":"OurDailyNews/1.0"}),timeout=8) as response:
+            if urlsplit(response.geturl()).scheme!="https": raise ValueError("HTTPS required")
+            raw=response.read(3_000_001)
+            if len(raw)>3_000_000: raise ValueError("response too large")
+    except HTTPError as exc:
+        try: code=gateway_code(exc.read(65536))
+        except Exception: code=None
+        if code=="03": return {"response":{"header":{"resultCode":"03"}}}
+        if code and code!="00": raise api_error(code) from None
+        raise safe_failure(exc) from None
+    code=gateway_code(raw)
+    if code=="03": return {"response":{"header":{"resultCode":"03"}}}
+    if code and code!="00": raise api_error(code)
     if raw.lstrip().startswith(b"<"):
+        if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+            raise ValueError("unsupported XML")
         return ET.fromstring(raw)
     return json.loads(raw)
+
 
 def local_day(value):
     return tour_day(value) or day(value)
@@ -536,32 +558,21 @@ def local_region(*values):
 def local_coords(lat,lon):
     return coords({"mapy":lat,"mapx":lon})
 
-def local_event(feed,row,today,last,region=None):
+def local_event(feed,row,today,last):
     name,_,source_url=LOCAL_FEEDS[feed]
-    if feed.startswith("culture-"):
-        title=row.get("title")
-        venue=clean(row.get("place"))
-        region=local_region(row.get("area"),row.get("sido")) or (region if not row.get("area") and not row.get("sido") else None)
-        area=" ".join(filter(None,[region,clean(row.get("sigungu")),venue]))
-        start,end=local_day(row.get("startDate") or row.get("startdate")),local_day(row.get("endDate") or row.get("enddate"))
-        genre=clean(row.get("realmName") or row.get("realmname") or row.get("serviceName"))
-        agency=""
-        fee=clean(row.get("price"),100)
-        point=local_coords(row.get("gpsY") or row.get("gpsy"),row.get("gpsX") or row.get("gpsx"))
-    else:
-        festival=feed=="festival"
-        title=row.get("fstvlNm" if festival else "eventNm")
-        venue=clean(row.get("opar"))
-        addr=clean(row.get("rdnmadr") or row.get("lnmadr"))
-        region=local_region(addr,row.get("lnmadr"),venue)
-        # Do not infer the event location from the organizer's address.
-        area=" · ".join(filter(None,[addr,venue]))
-        start=local_day(row.get("fstvlStartDate" if festival else "eventStartDate"))
-        end=local_day(row.get("fstvlEndDate" if festival else "eventEndDate"))
-        genre="축제" if festival else "공연·문화행사"
-        agency=clean(row.get("auspcInsttNm") or row.get("mnnstNm"),100)
-        fee=clean(row.get("chrgeInfo") or row.get("admfee"),100)
-        point=local_coords(row.get("latitude"),row.get("longitude"))
+    festival=feed=="festival"
+    title=row.get("fstvlNm" if festival else "eventNm")
+    venue=clean(row.get("opar"))
+    addr=clean(row.get("rdnmadr") or row.get("lnmadr"))
+    region=local_region(addr,row.get("lnmadr"),venue)
+    # Do not infer the event location from the organizer's address.
+    area=" · ".join(filter(None,[addr,venue]))
+    start=local_day(row.get("fstvlStartDate" if festival else "eventStartDate"))
+    end=local_day(row.get("fstvlEndDate" if festival else "eventEndDate"))
+    genre="축제" if festival else "공연·문화행사"
+    agency=clean(row.get("auspcInsttNm") or row.get("mnnstNm"),100)
+    fee=clean(row.get("chrgeInfo") or row.get("admfee"),100)
+    point=local_coords(row.get("latitude"),row.get("longitude"))
     if region not in METRO or not plain_title(title) or not start or not end or end<start or end<today.isoformat() or start>last.isoformat():
         return None
     title=clean(title,120)
@@ -585,70 +596,47 @@ def local_event(feed,row,today,last,region=None):
 
 def local_page(feed,key,page,today,last):
     name,url,_=LOCAL_FEEDS[feed]
-    culture=feed.startswith("culture-")
-    if culture:
-        region=feed.split("-",1)[1]
-        params=dict(serviceKey=unquote(key),PageNo=page,numOfrows=100,sido=region,
-                    **{"from":today.strftime("%Y%m%d"),"to":last.strftime("%Y%m%d")})
-    else:
-        params=dict(serviceKey=unquote(key),pageNo=page,numOfRows=500,type="json")
+    params=dict(serviceKey=unquote(key),pageNo=page,numOfRows=500,type="json")
     raw=local_payload(url,params)
-    if culture:
-        if isinstance(raw,ET.Element):
-            code=raw.findtext(".//resultCode")
-            if code in ("03","3"): return [],0,0
-            if code not in ("00","0","0000"): raise ValueError("culture API response error")
-            total=int(raw.findtext(".//totalCount") or "0")
-            body=raw.find(".//body")
-            if body is None: raise ValueError("missing culture body")
-            rows=[{c.tag:c.text or "" for c in node} for node in body.iter() if node.find("title") is not None and (node.find("startDate") is not None or node.find("startdate") is not None)]
-        else:
-            response=raw["response"]
-            code=str(response["header"]["resultCode"])
-            if code in ("03","3"): return [],0,0
-            if code not in ("00","0","0000"): raise ValueError("culture API response error")
-            body=response["body"]
-            total=int(body.get("totalCount") or 0)
-            def walk(node):
-                if isinstance(node,dict):
-                    if "title" in node and ("startDate" in node or "startdate" in node):
-                        yield node
-                    else:
-                        for v in node.values(): yield from walk(v)
-                elif isinstance(node,list):
-                    for v in node: yield from walk(v)
-            rows=list(walk(body))
-        if total and not rows and page==1: raise ValueError("unrecognized culture rows")
+    # Standard datasets may return XML despite requesting JSON.
+    if isinstance(raw,ET.Element):
+        code=raw.findtext(".//resultCode")
+        if code in ("03","3"): return [],0,0
+        if code not in ("00","0","0000"): raise api_error(code)
+        body=raw.find(".//body")
+        if body is None: raise ValueError("missing standard body")
+        total=int(body.findtext("totalCount") or "0")
+        rows=[{c.tag:c.text or "" for c in node} for node in body.findall(".//item")]
     else:
         response=raw["response"]
-        if str(response["header"]["resultCode"]) in ("03","3"): return [],0,0
-        if str(response["header"]["resultCode"]) not in ("00","0","0000"): raise ValueError("standard API response error")
+        code=str(response["header"]["resultCode"])
+        if code in ("03","3"): return [],0,0
+        if code not in ("00","0","0000"): raise api_error(code)
         body=response["body"]
         total=int(body.get("totalCount") or 0)
         rows=body.get("items") or []
         if isinstance(rows,dict): rows=rows.get("item") or []
         if isinstance(rows,dict): rows=[rows]
-        if not isinstance(rows,list) or (total and not rows and page==1): raise ValueError("unrecognized standard rows")
-        region=None
-    result=[x for row in rows if isinstance(row,dict) and (x:=local_event(feed,row,today,last,region))]
+    if not isinstance(rows,list) or (total and not rows and page==1): raise ValueError("unrecognized standard rows")
+    result=[x for row in rows if isinstance(row,dict) and (x:=local_event(feed,row,today,last))]
     # Some APIs clamp page size; use returned size on the first page instead of
     # assuming the requested number of rows. For later pages use total and count.
     return result,total,len(rows)
 
-def local_feed_refresh(feed,key,today,last,previous):
+def local_feed_refresh(feed,key,today,last,previous,manual_retry=False):
     old=previous.get("local_events_cache",{}).get(feed,{})
     old_rows=[x for x in old.get("items",[]) if isinstance(x,dict) and x.get("local_feed")==feed
               and plain_title(x.get("title")) and x.get("region") in METRO and day(x.get("start")) and day(x.get("end"))
               and x["start"]<=last.isoformat() and x["end"]>=today.isoformat()
               and day(x.get("local_seen")) and 0<=(today-date.fromisoformat(x["local_seen"])).days<LOCAL_CACHE_DAYS]
-    if old.get("attempted")==today.isoformat():
+    # 수동 재실행에서는 당일 실패한 API만 다시 조회 (성공한 데이터는 재사용).
+    # 인증키를 변경했더라도 당일 실패가 무조건 캐시되지 않게 합니다.
+    if old.get("attempted")==today.isoformat() and (not manual_retry or old.get("status") in LOCAL_OK_STATUSES):
         return {**old,"items":old_rows}
     if not key:
         return dict(items=old_rows,status="미설정",attempted=today.isoformat(),next_page=1,calls=0)
-    # Two pages maximum per source. Standard data rotates across days;
-    # culture date/region queries revisit first pages daily.
-    culture=feed.startswith("culture-")
-    page=1 if culture else max(1,min(100000,int(old.get("next_page",1) or 1)))
+    # Two pages maximum per source. Standard data rotates across days.
+    page=max(1,min(100000,int(old.get("next_page",1) or 1)))
     seen={x["id"]:x for x in old_rows}
     calls=0
     status="일부 수집"
@@ -664,22 +652,30 @@ def local_feed_refresh(feed,key,today,last,previous):
                 status="수집 완료" if calls==1 and total<=count else "순차 수집"
                 break
             page+=1
-    except Exception:
+    except Exception as exc:
         status="이전 자료 · API 확인 필요" if seen else "API 이용권한/연결 확인 필요"
+        print(f"{feed} 추가 문화행사 오류: {safe_failure(exc).label}")
     items=sorted(seen.values(),key=lambda x:(distance_km(x,HOME_POINT),x["start"],x["title"]))[:LOCAL_LIMIT]
     print(f"{feed} 추가 문화행사: {status} / {len(items)}건 / {calls}회")
     return dict(items=items,status=status,attempted=today.isoformat(),next_page=page,calls=calls)
 
 def collect_local_events(today,last,previous,key):
     # Independent requests in parallel, at most two sequential per feed.
+    manual_retry=os.getenv("DATE_RETRY_LOCAL_EVENTS","").lower()=="true"
     with ThreadPoolExecutor(max_workers=len(LOCAL_FEEDS)) as pool:
-        jobs={feed:pool.submit(local_feed_refresh,feed,key,today,last,previous) for feed in LOCAL_FEEDS}
+        jobs={}
+        for feed in LOCAL_FEEDS:
+            feed_key,key_name=local_credentials(feed,key)
+            print(f"{feed} 인증: {key_name} ({'설정됨' if feed_key else '미설정'}, 값 비공개)")
+            jobs[feed]=pool.submit(local_feed_refresh,feed,feed_key,today,last,previous,manual_retry)
         cache={}
         for feed,job in jobs.items():
             try: cache[feed]=job.result()
             except Exception:
                 print(f"{feed} 추가 문화행사: 수집 실패")
                 cache[feed]=dict(items=[],status="수집 실패",attempted=today.isoformat(),next_page=1,calls=0)
+    ok=sum(v["status"] in LOCAL_OK_STATUSES for v in cache.values())
+    print(f"추가 공공 문화행사 조회: {ok}/{len(LOCAL_FEEDS)}개 완료 (v8.2)")
     return cache
 
 def same_event(a,b):
