@@ -25,6 +25,10 @@ on:
         required: false
       TOUR_API_KEY:
         required: false
+      CULTURE_FESTIVAL_API_KEY:
+        required: false
+      CULTURE_PERFORMANCE_API_KEY:
+        required: false
       NOTION_CALENDAR_TOKEN:
         required: false
       NOTION_CALENDAR_DATABASE_ID:
@@ -219,6 +223,9 @@ jobs:
         env:
           PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
           TOUR_API_KEY: ${{ secrets.TOUR_API_KEY }}
+          CULTURE_FESTIVAL_API_KEY: ${{ secrets.CULTURE_FESTIVAL_API_KEY }}
+          CULTURE_PERFORMANCE_API_KEY: ${{ secrets.CULTURE_PERFORMANCE_API_KEY }}
+          DATE_RETRY_LOCAL_EVENTS: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           python -u date_data.py || python -u date_data.py --offline
 
